@@ -19,6 +19,8 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
     this.masterGain = 0;
     this.targetMasterGain = 0;
     this.maxVoices = 32;
+    this._tickSampleCount = 0;
+    this._tickIntervalSamples = Math.round(0.05 * sampleRate); // ~20 Hz background clock
 
     // Smoothing & envelope constants (computed from AudioWorkletGlobalScope sampleRate)
     // 200ms sustain smoothing matches the organic bloom of the original 200ms
@@ -305,6 +307,14 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
 
     for (let c = 2; c < output.length; ++c) {
       output[c].set(chL);
+    }
+
+    if (this.running) {
+      this._tickSampleCount += N;
+      if (this._tickSampleCount >= this._tickIntervalSamples) {
+        this._tickSampleCount = 0;
+        this.port.postMessage({ type: 'tick' });
+      }
     }
 
     return true;

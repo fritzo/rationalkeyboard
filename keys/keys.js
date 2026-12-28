@@ -269,6 +269,7 @@ var Synthesizer = function (harmony) {
   this._initPromise = null;
   this._pendingOnsets = [];
   this._audioPrompt = document.getElementById('audioPrompt');
+  this.onTick = null;
 };
 
 Synthesizer.prototype = {
@@ -395,6 +396,11 @@ Synthesizer.prototype = {
 
         synth.node = node;
         synth._ready = true;
+        node.port.onmessage = function (e) {
+          if (e.data && e.data.type === 'tick' && synth.onTick) {
+            synth.onTick();
+          }
+        };
 
         node.port.postMessage({ type: 'running', value: synth.running });
         if (synth.running) {
@@ -1644,16 +1650,29 @@ var main = function () {
 
   var running = false;
   var rafId = null;
+  var lastRafTime = 0;
   var tick = function () {
     if (!running) return;
+    lastRafTime = Date.now();
     harmony.updateDiffusion();
     synthesizer.update();
     keyboard.update();
     rafId = requestAnimationFrame(tick);
   };
+  // When the tab is hidden or occluded, requestAnimationFrame pauses, so the
+  // AudioWorklet's unthrottled ~20 Hz clock keeps harmony diffusion & randomize
+  // drift evolving smoothly without wasting GPU/CPU on off-screen canvas draws.
+  synthesizer.onTick = function () {
+    if (!running) return;
+    if (document.hidden || Date.now() - lastRafTime > 80) {
+      harmony.updateDiffusion();
+      synthesizer.update();
+    }
+  };
   var startRunning = function () {
     if (!running) {
       document.title = 'The Rational Keyboard';
+      lastRafTime = Date.now();
       harmony.start(false);
       keyboard.start(false);
       synthesizer.start();
@@ -1674,11 +1693,6 @@ var main = function () {
       harmony.stop();
     }
   };
-  document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && running) {
-      harmony.lastTime = Date.now();
-    }
-  });
 
   var bgUp = '#444444';
   var bgDown = '#662222';
