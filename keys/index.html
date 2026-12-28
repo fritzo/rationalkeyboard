@@ -94,6 +94,25 @@ canvas {
   opacity: 0.8;
 }
 
+#audioPrompt {
+  display: none;
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  background-color: rgba(68, 68, 68, 0.85);
+  color: white;
+  border: solid 2px black;
+  border-radius: 12px;
+  padding: 4px 12px;
+  font-family: helvetica, verdana, sans-serif;
+  font-size: 14px;
+  cursor: pointer;
+}
+#audioPrompt:hover {
+  background-color: rgba(102, 102, 102, 0.9);
+}
+
 #about {
   display: none;
 }
@@ -161,6 +180,8 @@ canvas {
 
 <canvas id='canvas'></canvas>
 
+<button id='audioPrompt' type='button' title='enable audio'>Click anywhere to enable sound</button>
+
 <div class='toolbar' id='toolbar'>
   <button id='showAbout' class='roundFlat' title='about The Rational Keyboard'><b>?</b></button><!--
   --><button id='pauseButton' title='pause' class='flatFlat'><b>||</b></button><!--
@@ -192,11 +213,12 @@ canvas {
     </p>
 
     <p>
-    Audio is synthesized in background Web Workers and played with
-    <a href='https://developer.mozilla.org/en-US/docs/Web/HTML/Element/audio'>HTML5 Audio objects</a>,
+    Audio is synthesized in real time using the
+    <a href='https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API'>Web Audio API</a>
+    (<a href='https://developer.mozilla.org/en-US/docs/Web/API/AudioWorklet'>AudioWorklet</a>),
     and the interactive visualizations use a
     <a href='https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API'>2D HTML5 Canvas</a>.
-    Check out the source at <a href="https://github.com/fritzo/rationalkeyboard">github</a>, or just grab the <a href="https://github.com/fritzo/wavencoderjs">audio encoder</a> for your own apps.
+    Check out the source at <a href="https://github.com/fritzo/rationalkeyboard">github</a>.
     </p>
 
     <p>

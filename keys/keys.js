@@ -28,15 +28,11 @@ var config = {
   },
 
   synth: {
-    sampleRateHz: 22050,
     centerFreqHz: 261.625565, // middle C
-    windowSec: 0.2,
-    windowPadding: 0.1, // for better performance in firefox
     onsetGain: 1.0,
     sustainGain: 0.3,
     clickGain: 1.0,
-    swipeGain: 0.3,
-    numVoices: 32
+    swipeGain: 0.3
   },
 
   keyboard: {
@@ -59,8 +55,9 @@ var config = {
 var verifyBrowser = function () {
   var missing = [];
   if (!('HTMLCanvasElement' in window)) missing.push('canvas element');
-  if (!('Audio' in window)) missing.push('audio element');
-  if (!('Worker' in window)) missing.push('web workers');
+  if (!('AudioContext' in window || 'webkitAudioContext' in window)) {
+    missing.push('Web Audio API');
+  }
 
   if (missing.length) {
     var message = [
@@ -249,218 +246,203 @@ test('Harmony.updateDiffusion', function(){
 });
 
 //------------------------------------------------------------------------------
-// Synthesis
+// Synthesis (Web Audio API + AudioWorklet)
 
 /** @constructor */
 var Synthesizer = function (harmony) {
-  var windowMs = 1000 * config.synth.windowSec;
-  var windowSamples = config.synth.windowSec * config.synth.sampleRateHz;
-
   this.harmony = harmony;
-  this.delayMs = windowMs / 2;
-  this.synthSamples = Math.round(
-      windowSamples * (1 - config.synth.windowPadding));
-  this.onsetSamples = Math.round(2 * windowSamples);
+  this.centerFreqHz = config.synth.centerFreqHz;
   this.sustainGain = config.synth.sustainGain;
   this.onsetGain = config.synth.onsetGain;
-  this.numVoices = Math.min(harmony.length, config.synth.numVoices);
 
-  var centerFreq = this.centerFreq =
-    2 * Math.PI * config.synth.centerFreqHz / config.synth.sampleRateHz;
-  var freqs = this.freqs = harmony.points.map(function(q){
-        return centerFreq * q.toNumber();
-      });
-
-  this.initOnsets();
-
-  this.profileCount = 0;
-  this.profileElapsed = 0;
-
-  var synth = this;
-  this.synthworker = new Worker('synthworker.js');
-  this.synthworker.addEventListener('message', function (e) {
-        var data = e['data'];
-        switch (data['type']) {
-          case 'wave':
-            synth.play(data['data']);
-            synth.profileCount += 1;
-            synth.profileElapsed += data['profileElapsed'];
-            break;
-
-          case 'log':
-            log('Synth Worker: ' + data['data']);
-            break;
-
-          case 'error':
-            log('Synth Worker Error: ' + data['data']);
-            break;
-        }
-      }, false);
-  this.synthworker.postMessage({
-    'cmd': 'init',
-    'data': {
-        'gain': this.sustainGain,
-        'freqs': this.freqs,
-        'numVoices': this.numVoices,
-        'numSamples': this.synthSamples
-      }
-    });
+  var centerFreqHz = this.centerFreqHz;
+  this.freqsHz = new Float64Array(harmony.length);
+  for (var i = 0, I = harmony.length; i < I; ++i) {
+    this.freqsHz[i] = centerFreqHz * harmony.points[i].toNumber();
+  }
+  this._massBuf = new Float32Array(harmony.length);
 
   this.running = false;
-  this.targetTime = Date.now();
+  this.context = null;
+  this.node = null;
+  this._ready = false;
+  this._initPromise = null;
+  this._pendingOnsets = [];
+  this._audioPrompt = document.getElementById('audioPrompt');
 };
 
 Synthesizer.prototype = {
+
+  _updateAudioPrompt: function () {
+    if (!this._audioPrompt || testing) return;
+    var needsUnlock = this.running && this.context && this.context.state === 'suspended';
+    this._audioPrompt.style.display = needsUnlock ? 'block' : 'none';
+  },
+
+  _ensureAudio: function () {
+    if (this._initPromise) return this._initPromise;
+
+    var AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return Promise.resolve();
+
+    var synth = this;
+    var ctx = this.context = new AudioCtx();
+    ctx.addEventListener('statechange', function () {
+      synth._updateAudioPrompt();
+    });
+    this._updateAudioPrompt();
+
+    if (!ctx.audioWorklet) {
+      log('Synthesizer: AudioWorklet is not available in this context');
+      this._initPromise = Promise.resolve();
+      return this._initPromise;
+    }
+
+    this._initPromise = ctx.audioWorklet.addModule('synthprocessor.js')
+      .then(function () {
+        if (synth.context !== ctx || ctx.state === 'closed') return;
+        var node = new AudioWorkletNode(ctx, 'rational-synth', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [2]
+        });
+        node.connect(ctx.destination);
+        node.port.postMessage({
+          type: 'init',
+          freqsHz: synth.freqsHz,
+          centerFreqHz: synth.centerFreqHz,
+          sustainGain: synth.sustainGain,
+          onsetGain: synth.onsetGain
+        });
+
+        synth.node = node;
+        synth._ready = true;
+
+        node.port.postMessage({ type: 'running', value: synth.running });
+        if (synth.running) {
+          synth.update();
+        }
+        for (var i = 0; i < synth._pendingOnsets.length; ++i) {
+          var onset = synth._pendingOnsets[i];
+          node.port.postMessage({
+            type: 'onset',
+            index: onset.index,
+            gain: onset.volume
+          });
+        }
+        synth._pendingOnsets.length = 0;
+        synth._updateAudioPrompt();
+      })
+      .catch(function (err) {
+        if (synth.context !== ctx || ctx.state === 'closed') return;
+        log('Synthesizer Error: ' + err);
+      });
+
+    return this._initPromise;
+  },
+
+  unlock: function () {
+    this._ensureAudio();
+    if (this.context && this.context.state === 'suspended') {
+      var synth = this;
+      this.context.resume().then(function () {
+        synth._updateAudioPrompt();
+      }).catch(function () {});
+    }
+  },
 
   start: function () {
     if (this.running) return;
     this.running = true;
 
-    this.targetTime = Date.now() + this.delayMs;
-    this.updateTask = undefined;
-    this.update();
+    this._ensureAudio();
+    if (this.context && this.context.state === 'suspended') {
+      this.context.resume().catch(function () {});
+    }
+    if (this._ready && this.node) {
+      this.node.port.postMessage({ type: 'running', value: true });
+      this.update();
+    }
+    this._updateAudioPrompt();
   },
+
   stop: function () {
     this.running = false;
-    if (this.updateTask !== undefined) {
-      clearTimeout(this.updateTask);
-      this.updateTask = undefined;
+    if (this._ready && this.node) {
+      this.node.port.postMessage({ type: 'running', value: false });
     }
-
-    if (!testing) {
-      var profileMean = 1e-3 * this.profileElapsed / this.profileCount;
-      log('Synthesizer mean time = ' + profileMean + ' sec');
+    if (testing && this.context) {
+      var ctx = this.context;
+      this.context = null;
+      this.node = null;
+      this._ready = false;
+      this._initPromise = null;
+      ctx.close().catch(function () {});
     }
+    this._updateAudioPrompt();
   },
 
   update: function () {
-    this.synthworker.postMessage({
-          'cmd': 'synthesize',
-          'data': this.harmony.mass.likes
-        });
-  },
-  play: function (uri) {
-
-    // XXX FIXME TODO there seems to be a bug in chrome here.
-    //   about 5sec after app starts, audio gets choppy.
-    //   goes away when pause-resume (sometimes comes back)
-    //   does not go away when switching screens
-
-    // see
-    // http://www.w3.org/TR/html5/the-iframe-element.html#the-audio-element
-    // http://www.w3.org/TR/html5/the-iframe-element.html#media-elements
-
-    // Version 1. garbage collected
-    //   This sounds better in chrome, but starts clipping after 10s.
-    var audio = new Audio(uri);
-
-    // Version 2. double buffer
-    //   This clips continuously in chrome.
-    //   This crashes firefox after 15s.
-    //if (this.doubleBuffer === undefined) {
-    //  this.doubleBuffer = [new Audio(), new Audio()];
-    //  this.doubleBuffer[0].preload = true;
-    //  this.doubleBuffer[1].preload = true;
-    //}
-    //this.doubleBuffer.reverse();
-    //var audio = this.doubleBuffer[0];
-    //audio.pause();
-    //audio.src = uri;
-    //audio.load();
-
-    var now = Date.now();
-    var delay = Math.min(this.delayMs, this.targetTime - now);
-    this.targetTime = Math.max(now, this.targetTime + this.delayMs);
-
-    if (this.running) {
-      var synth = this;
-      this.updateTask = setTimeout(function () {
-            synth.updateTask = undefined;
-            audio.play();
-            synth.update();
-          }, delay);
+    if (!this.running || !this._ready || !this.node) return;
+    var likes = this.harmony.mass.likes;
+    var buf = this._massBuf;
+    for (var i = 0, I = buf.length; i < I; ++i) {
+      buf[i] = likes[i];
     }
+    this.node.port.postMessage({ type: 'mass', mass: buf });
   },
 
-  initOnsets: function () {
-
-    var onsets = this.onsets = [];
-  
-    var tasks = [];
-    var norms = this.harmony.points.map(function(q){ return q.norm(); });
-    for (var f = 0, F = norms.length; f < F; ++f) {
-      tasks[f] = f;
-    }
-    tasks.sort(function(i,j){ return norms[i] - norms[j]; });
-
-    var onsetworker = new Worker('onsetworker.js');
-    onsetworker.addEventListener('message', function (e) {
-          var data = e['data'];
-          switch (data['type']) {
-            case 'wave':
-              // Version 1. new audio object each onset
-              onsets[data['index']] = data['data'];
-
-              // Version 2. cached audio objects
-              // This locks up chrome after a while
-              //onsets[data['index']] = new Audio(data['data']);
-              break;
-
-            case 'log':
-              log('Onset Worker: ' + data['data']);
-              break;
-
-            case 'error':
-              log('Onset Worker Error: ' + data['data']);
-              break;
-          }
-        }, false);
-    onsetworker.postMessage({
-      'cmd': 'init',
-      'data': {
-          'gain': this.onsetGain,
-          'freqs': this.freqs,
-          'numSamples': this.onsetSamples,
-          'tasks': tasks
-        }
-      });
-  },
   playOnset: function (index, volume) {
-    var audio = this.onsets[index];
-    if (audio instanceof Audio) {
-      audio.currentTime = 0;
-    } else { // audio is data uri of wav file
-      audio = new Audio(audio);
+    this.unlock();
+    if (this._ready && this.node) {
+      this.node.port.postMessage({
+        type: 'onset',
+        index: index,
+        gain: volume
+      });
+    } else if (this._pendingOnsets.length < 16) {
+      this._pendingOnsets.push({ index: index, volume: volume });
     }
-    audio.volume = volume;
-    audio.play();
   }
 };
 
-test('web worker echo', function(){
-  var message = {'a':0, 'b':[0,1,2], 'c':'asdf', d:{}}; // just some JSON
-  var received = false;
-  var error = null;
+test('AudioWorklet synthesizer', function () {
+  var harmony = new Harmony(4);
+  var synth = new Synthesizer(harmony);
+  assertEqual(synth.freqsHz.length, harmony.length, 'freqsHz length mismatch');
+  assert(synth.freqsHz[(harmony.length - 1) / 2] === config.synth.centerFreqHz,
+      'center frequency mismatch');
 
-  var worker = new Worker('testworker.js');
-  var timeout = setTimeout(function () {
-    log('FAILED web worker test: no message was received from web worker');
-    worker.terminate();
-  }, 4000);
-  worker.addEventListener('message', function (e) {
-    clearTimeout(timeout);
-    try {
-      assert(e.data, 'echoed message has no data');
-      assertEqual(e.data, message, 'echoed data does not match');
-      log('PASSED web worker test');
-    }
-    catch (err) {
-      log('FAILED web worker test: ' + err);
-    }
-  }, false);
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  assert(!!AudioCtx, 'AudioContext not available');
+  var ctx = new AudioCtx();
+  assert(!!ctx.audioWorklet, 'AudioWorklet not available');
 
-  log('deferring decision on web worker test...');
-  worker.postMessage(message);
+  log('deferring decision on AudioWorklet test...');
+  ctx.audioWorklet.addModule('synthprocessor.js')
+    .then(function () {
+      var node = new AudioWorkletNode(ctx, 'rational-synth', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2]
+      });
+      node.port.postMessage({
+        type: 'init',
+        freqsHz: synth.freqsHz,
+        centerFreqHz: synth.centerFreqHz,
+        sustainGain: synth.sustainGain,
+        onsetGain: synth.onsetGain
+      });
+      node.disconnect();
+      return ctx.close();
+    })
+    .then(function () {
+      log('PASSED AudioWorklet test');
+    })
+    .catch(function (err) {
+      log('FAILED AudioWorklet test: ' + err);
+      ctx.close().catch(function () {});
+    });
 });
 
 //------------------------------------------------------------------------------
@@ -1587,6 +1569,7 @@ var main = function () {
   var tick = function () {
     if (!running) return;
     harmony.updateDiffusion();
+    synthesizer.update();
     keyboard.update();
     rafId = requestAnimationFrame(tick);
   };
@@ -1680,7 +1663,17 @@ var main = function () {
     applyStyle(newStyle);
   });
 
-  setTimeout(startRunning, 1000);
+  var unlockAudio = function () {
+    synthesizer.unlock();
+  };
+  window.addEventListener('pointerdown', unlockAudio, { capture: true });
+  window.addEventListener('keydown', unlockAudio, { capture: true });
+  var audioPrompt = document.getElementById('audioPrompt');
+  if (audioPrompt) {
+    audioPrompt.addEventListener('click', unlockAudio);
+  }
+
+  startRunning();
 };
 
 document.addEventListener('DOMContentLoaded', function () {
