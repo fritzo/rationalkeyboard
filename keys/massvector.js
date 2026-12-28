@@ -161,8 +161,8 @@ MassVector.multiply = function (lhs, rhs) {
       'length mismatch in MassVector.multiply');
 
   var result = new MassVector();
-  x = lhs.likes;
-  y = rhs.likes;
+  var x = lhs.likes;
+  var y = rhs.likes;
   var xy = result.likes;
   for (var i = 0, I = x.length; i < I; ++i) {
     xy[i] = x[i] * y[i];

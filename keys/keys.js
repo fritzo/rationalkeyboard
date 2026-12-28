@@ -58,9 +58,9 @@ var config = {
 
 var verifyBrowser = function () {
   var missing = [];
-  if (!Modernizr.canvas) missing.push('canvas element');
-  if (!Modernizr.audio) missing.push('audio element');
-  if (!Modernizr.webworkers) missing.push('web workers');
+  if (!('HTMLCanvasElement' in window)) missing.push('canvas element');
+  if (!('Audio' in window)) missing.push('audio element');
+  if (!('Worker' in window)) missing.push('web workers');
 
   if (missing.length) {
     var message = [
@@ -75,7 +75,8 @@ var verifyBrowser = function () {
         navigator.userAgent,
         '</p>'].join('');
 
-    $(document.body).empty().html(message).attr('class', 'warning');
+    document.body.innerHTML = message;
+    document.body.className = 'warning';
 
     return false;
   } else {
@@ -456,7 +457,7 @@ var Keyboard = function (harmony, synthesizer) {
   this.synthesizer = synthesizer || mockSynthesizer;
   this.delayMs = 1000 / config.keyboard.updateHz;
 
-  this.canvas = $('#canvas')[0];
+  this.canvas = document.getElementById('canvas');
   this.context = this.canvas.getContext('2d');
 
   this.running = false;
@@ -475,57 +476,68 @@ Keyboard.prototype = {
     this.update();
 
     var keyboard = this;
-    $(window).off('resize.keyboard').on('resize.keyboard', function () {
-          keyboard.updateGeometry(); // used by .draw() and .click()
-          keyboard.draw();
-        });
+    if (this._onResize) {
+      window.removeEventListener('resize', this._onResize);
+    }
+    this._onResize = function () {
+      keyboard.updateGeometry(); // used by .draw() and .click()
+      keyboard.draw();
+    };
+    window.addEventListener('resize', this._onResize);
 
-    var $canvas = $(this.canvas);
+    var canvas = this.canvas;
     if (this.updateSwipe === null) {
 
-      $canvas.on('click.keyboard', function (e) {
-            keyboard.click(
-                e.pageX / window.innerWidth,
-                e.pageY / window.innerHeight);
-          });
+      this._onClick = function (e) {
+        keyboard.click(
+            e.pageX / window.innerWidth,
+            e.pageY / window.innerHeight);
+      };
+      canvas.addEventListener('click', this._onClick);
 
     } else {
 
-      var move = function (e) {
+      this._onMouseMove = function (e) {
         keyboard.swipeX1 = e.pageX / innerWidth;
         keyboard.swipeY1 = e.pageY / innerHeight;
       };
+      this._onMouseDown = function (e) {
+        keyboard._swiped = false;
+        keyboard.swipeX0 = keyboard.swipeX1 = e.pageX / innerWidth;
+        keyboard.swipeY0 = keyboard.swipeY1 = e.pageY / innerHeight;
+        canvas.removeEventListener('mousemove', keyboard._onMouseMove);
+        canvas.addEventListener('mousemove', keyboard._onMouseMove);
+        e.preventDefault(); // avoid selecting buttons
+      };
+      this._onMouseOver = function (e) {
+        if (e.buttons || e.which) {
+          keyboard._swiped = false;
+          keyboard.swipeX0 = keyboard.swipeX1 = e.pageX / innerWidth;
+          keyboard.swipeY0 = keyboard.swipeY1 = e.pageY / innerHeight;
+          canvas.removeEventListener('mousemove', keyboard._onMouseMove);
+          canvas.addEventListener('mousemove', keyboard._onMouseMove);
+        }
+        e.preventDefault(); // avoid selecting buttons
+      };
+      this._onMouseUp = function (e) {
+        canvas.removeEventListener('mousemove', keyboard._onMouseMove);
+        if (!keyboard._swiped) {
+          keyboard.click(
+              e.pageX / innerWidth,
+              e.pageY / innerHeight);
+        }
+        keyboard._swiped = true;
+        e.preventDefault(); // avoid selecting buttons
+      };
+      this._onMouseOut = function (e) {
+        canvas.removeEventListener('mousemove', keyboard._onMouseMove);
+        e.preventDefault(); // avoid selecting buttons
+      };
 
-      $canvas.on('mousedown.keyboard', function (e) {
-            keyboard._swiped = false;
-            keyboard.swipeX0 = keyboard.swipeX1 = e.pageX / innerWidth;
-            keyboard.swipeY0 = keyboard.swipeY1 = e.pageY / innerHeight;
-            $canvas.off('mousemove.keyboard').on('mousemove.keyboard', move);
-            e.preventDefault(); // avoid selecting buttons
-          });
-      $canvas.on('mouseover.keyboard', function (e) {
-            if (e.which) {
-              keyboard._swiped = false;
-              keyboard.swipeX0 = keyboard.swipeX1 = e.pageX / innerWidth;
-              keyboard.swipeY0 = keyboard.swipeY1 = e.pageY / innerHeight;
-              $canvas.off('mousemove.keyboard').on('mousemove.keyboard', move);
-            }
-            e.preventDefault(); // avoid selecting buttons
-          });
-      $canvas.on('mouseup.keyboard', function (e) {
-            $canvas.off('mousemove.keyboard');
-            if (!keyboard._swiped) {
-              keyboard.click(
-                  e.pageX / innerWidth,
-                  e.pageY / innerHeight);
-            }
-            keyboard._swiped = true;
-            e.preventDefault(); // avoid selecting buttons
-          });
-      $canvas.on('mouseout.keyboard', function (e) {
-            $canvas.off('mousemove.keyboard');
-            e.preventDefault(); // avoid selecting buttons
-          });
+      canvas.addEventListener('mousedown', this._onMouseDown);
+      canvas.addEventListener('mouseover', this._onMouseOver);
+      canvas.addEventListener('mouseup', this._onMouseUp);
+      canvas.addEventListener('mouseout', this._onMouseOut);
     }
   },
 
@@ -542,17 +554,22 @@ Keyboard.prototype = {
       log('Keyboard update rate = ' + profileRate + ' Hz');
     }
 
-    var $canvas = $(this.canvas);
-    if (this.updateSwipe === null) {
-
-      $canvas.off('click.keyboard');
-
-    } else {
-
-      $canvas.off('mousedown.keyboard');
-      $canvas.off('mousemove.keyboard');
-      $canvas.on('mouseup.keyboard');
-      $canvas.off('mouseout.keyboard');
+    var canvas = this.canvas;
+    if (this._onClick) {
+      canvas.removeEventListener('click', this._onClick);
+      this._onClick = null;
+    }
+    if (this._onMouseDown) {
+      canvas.removeEventListener('mousedown', this._onMouseDown);
+      canvas.removeEventListener('mousemove', this._onMouseMove);
+      canvas.removeEventListener('mouseover', this._onMouseOver);
+      canvas.removeEventListener('mouseup', this._onMouseUp);
+      canvas.removeEventListener('mouseout', this._onMouseOut);
+      this._onMouseDown = null;
+      this._onMouseMove = null;
+      this._onMouseOver = null;
+      this._onMouseUp = null;
+      this._onMouseOut = null;
     }
   },
 
@@ -596,7 +613,7 @@ Keyboard.styles = {};
 
 Keyboard.setStyle = function (style) {
   assert(style in Keyboard.styles, 'unknown keyboard style: ' + style);
-  $.extend(Keyboard.prototype, Keyboard.styles[style]);
+  Object.assign(Keyboard.prototype, Keyboard.styles[style]);
   log('setting keyboard style = ' + style);
 };
 
@@ -735,14 +752,14 @@ Keyboard.styles['thermal'] = {
       if (rhs[Y-1] - lhs[Y-1] < 2 / W) continue;
       context.beginPath();
       context.moveTo(W * lhs[Y-1], 0);
-      for (y = Y-2; y > 0; --y) {
+      for (var y = Y-2; y > 0; --y) {
         context.lineTo(W * lhs[y], H * (1 - y / (Y - 1)));
       }
       context.bezierCurveTo(
           W * lhs[0], H * (1 + 1/3 / (Y - 1)),
           W * rhs[0], H * (1 + 1/3 / (Y - 1)),
           W * rhs[1], H * (1 - 1 / (Y - 1)));
-      for (y = 2; y < Y; ++y) {
+      for (var y = 2; y < Y; ++y) {
         context.lineTo(W * rhs[y], H * (1 - y / (Y - 1)));
       }
       context.closePath();
@@ -893,14 +910,14 @@ Keyboard.styles['flow'] = {
       //if (rhs[Y-1] - lhs[Y-1] < 2 / W) continue;
       context.beginPath();
       context.moveTo(W * lhs[Y-1], 0);
-      for (y = Y-2; y >= 0; --y) {
+      for (var y = Y-2; y >= 0; --y) {
         context.lineTo(W * lhs[y], H * (1 - y / (Y - 1)));
       }
       //context.bezierCurveTo(
       //    W * lhs[0], H * (1 + 1/3 / (Y - 1)),
       //    W * rhs[0], H * (1 + 1/3 / (Y - 1)),
       //    W * rhs[1], H * (1 - 1 / (Y - 1)));
-      for (y = 0; y < Y; ++y) {
+      for (var y = 0; y < Y; ++y) {
         context.lineTo(W * rhs[y], H * (1 - y / (Y - 1)));
       }
       //context.closePath();
@@ -1504,32 +1521,38 @@ test('main', function(){
 
 var main = function () {
 
-  var canvas = $('#canvas')[0];
-  var $style = $('#style');
+  var styleEl = document.getElementById('style');
+  var pauseButton = document.getElementById('pauseButton');
+  var randomizeButton = document.getElementById('randomizeButton');
   var style = config.keyboard.defaultStyle;
 
+  var parseHash = function () {
+    return new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  };
+  var setHashStyle = function (newStyle) {
+    var params = parseHash();
+    params.set('style', newStyle);
+    window.location.hash = params.toString();
+  };
+
   if (window.location.hash) {
-    if (window.location.hash.substr(1,6) === 'style=') {
-      style = window.location.hash.substr(7);
+    var params = parseHash();
+    var hashStyle = params.get('style');
+    if (hashStyle && hashStyle in Keyboard.styles) {
+      style = hashStyle;
     }
-    else if (window.location.hash.substr(1,7) === 'random=') {
-      var randomizeRate = parseFloat(window.location.hash.substr(8))
-      log('setting randomize rate = ' + randomizeRate);
-      config.harmony.randomizeRate = randomizeRate;
+    if (params.has('random')) {
+      var randomizeRate = parseFloat(params.get('random'));
+      if (!isNaN(randomizeRate)) {
+        log('setting randomize rate = ' + randomizeRate);
+        config.harmony.randomizeRate = randomizeRate;
+      }
     }
   }
 
-  $style.val(style);
-  window.location.hash = 'style=' + style;
+  styleEl.value = style;
+  setHashStyle(style);
   Keyboard.setStyle(style);
-
-  $(window).hashchange(function(){
-        if (window.location.hash.substr(1,6) === 'style=') {
-          style = window.location.hash.substr(7);
-          $style.val(style);
-          Keyboard.setStyle(style);
-        }
-      });
 
   var harmony = new Harmony(config.harmony.maxRadius);
   var synthesizer = new Synthesizer(harmony);
@@ -1557,68 +1580,90 @@ var main = function () {
     }
   };
 
-  var css_up = {'background-color': '#444444'};
-  var css_down = {'background-color': '#662222'};
+  var bgUp = '#444444';
+  var bgDown = '#662222';
+  if (harmony.randomizeRate !== 0.0) {
+    randomizeButton.style.backgroundColor = bgDown;
+  }
   var toggleRunning = function () {
     if (running) {
       stopRunning();
-      $('#pauseButton').css(css_down);
+      pauseButton.style.backgroundColor = bgDown;
     } else {
       startRunning();
-      $('#pauseButton').css(css_up);
+      pauseButton.style.backgroundColor = bgUp;
     }
   };
   var toggleRandom = function () {
     if (harmony.randomizeRate === 0.0) {
       harmony.randomizeRate = 1.0;
-      $('#randomizeButton').css(css_down);
+      randomizeButton.style.backgroundColor = bgDown;
     } else {
       harmony.randomizeRate = 0.0;
-      $('#randomizeButton').css(css_up);
+      randomizeButton.style.backgroundColor = bgUp;
     }
   };
 
-  $('#pauseButton').on('click', toggleRunning);
-  $('#randomizeButton').on('click', toggleRandom);
-  $(document).on('keyup', function (e) {
-        switch (e.which) {
-          case 27: toggleRunning(); break;
-          case 32: toggleRandom(); break;
-        }
-      });
+  pauseButton.addEventListener('click', toggleRunning);
+  randomizeButton.addEventListener('click', toggleRandom);
+  document.addEventListener('keyup', function (e) {
+    switch (e.key) {
+      case 'Escape': toggleRunning(); break;
+      case ' ': toggleRandom(); break;
+    }
+  });
 
-  $style.on('change', function(){
-        var wasRunning = running;
-        stopRunning();
+  var applyStyle = function (newStyle) {
+    if (!(newStyle in Keyboard.styles)) return;
+    var wasRunning = running;
+    stopRunning();
 
-        var style = $style.val();
-        window.location.hash = 'style=' + style;
-        Keyboard.setStyle(style);
+    styleEl.value = newStyle;
+    Keyboard.setStyle(newStyle);
 
-        wasRunning ? startRunning() : $(window).resize();
-      });
+    if (wasRunning) {
+      startRunning();
+    } else {
+      window.dispatchEvent(new Event('resize'));
+    }
+  };
+
+  window.addEventListener('hashchange', function () {
+    var hashStyle = parseHash().get('style');
+    if (hashStyle && hashStyle in Keyboard.styles && styleEl.value !== hashStyle) {
+      applyStyle(hashStyle);
+    }
+  });
+
+  styleEl.addEventListener('change', function () {
+    var newStyle = styleEl.value;
+    setHashStyle(newStyle);
+    applyStyle(newStyle);
+  });
 
   setTimeout(startRunning, 1000);
 };
 
-$(function(){
+document.addEventListener('DOMContentLoaded', function () {
 
   if (!verifyBrowser()) return;
 
-  var canvas = $('#canvas')[0];
-  $(window).resize(function(){
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-      }).resize();
+  var canvas = document.getElementById('canvas');
+  var resizeCanvas = function () {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  };
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
 
-  if (window.location.hash && window.location.hash.substr(1) === 'test') {
+  if (window.location.hash && window.location.hash.slice(1) === 'test') {
 
     document.title = 'The Rational Keyboard - Unit Test';
-    test.runAll(function(){
-          document.title = 'The Rational Keyboard';
-          window.location.hash = '';
-          main();
-        });
+    test.runAll(function () {
+      document.title = 'The Rational Keyboard';
+      window.location.hash = '';
+      main();
+    });
 
   } else {
 

@@ -19,56 +19,59 @@ var test = function (title, callback) {
 test._all = [];
 test.runAll = function (onExit) {
 
-  var $log = $('<div>')
-    .attr({id:'testLog'})
-    .css({
-          'position': 'absolute',
-          'width': '100%',
-          'top': '0%',
-          'left': '0%',
-          'text-align': 'left',
-          'color': 'black',
-          'background-color': 'white',
-          'border': 'solid 8px white',
-          'font-size': '10pt',
-          'font-family': 'Courier,Courier New,Nimbus Mono L,fixed,monospace',
-          'z-index': '99'
-        })
-    .appendTo(document.body);
+  var logEl = document.createElement('div');
+  logEl.id = 'testLog';
+  Object.assign(logEl.style, {
+    position: 'absolute',
+    width: '100%',
+    top: '0%',
+    left: '0%',
+    textAlign: 'left',
+    color: 'black',
+    backgroundColor: 'white',
+    border: 'solid 8px white',
+    fontSize: '10pt',
+    fontFamily: 'Courier,Courier New,Nimbus Mono L,fixed,monospace',
+    zIndex: '99'
+  });
+  document.body.appendChild(logEl);
 
   var oldLog = log;
   log = function (message) {
-    $('<pre>').text(message).appendTo($log);
+    var pre = document.createElement('pre');
+    pre.textContent = message;
+    logEl.appendChild(pre);
     oldLog(message);
   };
 
   if (onExit !== undefined) {
 
-    $log.css({
-          'width': '80%',
-          'left': '10%',
-          'border-radius': '16px',
-          });
+    Object.assign(logEl.style, {
+      width: '80%',
+      left: '10%',
+      borderRadius: '16px'
+    });
 
-    var $shadow = $('<div>')
-      .css({
-            'position': 'fixed',
-            'width': '100%',
-            'height': '100%',
-            'top': '0%',
-            'left': '0%',
-            'background-color': 'black',
-            'opacity': '0.5',
-            'z-index': '98'
-          })
-      .attr({title:'click to exit test results'})
-      .click(function(){
-            $log.remove();
-            $shadow.remove();
-            testing = false;
-            onExit();
-          })
-      .appendTo(document.body);
+    var shadowEl = document.createElement('div');
+    Object.assign(shadowEl.style, {
+      position: 'fixed',
+      width: '100%',
+      height: '100%',
+      top: '0%',
+      left: '0%',
+      backgroundColor: 'black',
+      opacity: '0.5',
+      zIndex: '98'
+    });
+    shadowEl.title = 'click to exit test results';
+    shadowEl.addEventListener('click', function () {
+      logEl.remove();
+      shadowEl.remove();
+      testing = false;
+      log = oldLog;
+      onExit();
+    });
+    document.body.appendChild(shadowEl);
   }
 
   log('[ Running ' + test._all.length + ' unit tests ]');
@@ -78,7 +81,7 @@ test.runAll = function (onExit) {
   for (var i = 0; i < test._all.length; ++i) {
     var callback = test._all[i];
     try {
-      callback($log);
+      callback(logEl);
     }
     catch (err) {
       log('FAILED ' + callback.title + '\n  ' + err);
@@ -88,16 +91,16 @@ test.runAll = function (onExit) {
 
   if (failed.length) {
     log('[ failed ' + failed.length + ' tests ]');
-    $log.css({
-          'background-color': '#ffaaaa',
-          'border-color': '#ffaaaa'
-        });
+    Object.assign(logEl.style, {
+      backgroundColor: '#ffaaaa',
+      borderColor: '#ffaaaa'
+    });
   } else {
     log('[ passed all tests :) ]');
-    $log.css({
-          'background-color': '#aaffaa',
-          'border-color': '#aaffaa'
-        });
+    Object.assign(logEl.style, {
+      backgroundColor: '#aaffaa',
+      borderColor: '#aaffaa'
+    });
   }
 
   // call all failed tests to get stack traces
@@ -107,4 +110,3 @@ test.runAll = function (onExit) {
     })(i);
   }
 };
-

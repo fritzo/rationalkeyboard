@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!--
-  The Rational Keybard
-  http://fritzo.org/keys
-  http://github.com/fritzo/rationalkeyboard
+  The Rational Keyboard
+  https://fritzo.org/keys
+  https://github.com/fritzo/rationalkeyboard
 
   Copyright (c) 2012, Fritz Obermeyer
   Licensed under the MIT license:
-  http://www.opensource.org/licenses/mit-license.php
+  https://opensource.org/licenses/MIT
 -->
-<html manifest="cache.manifest">
+<html>
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
 <title>The Rational Keyboard</title>
@@ -17,54 +17,49 @@
 <link rel="icon" href="favicon.ico" type="image/x-icon" />
 <link rel="apple-touch-icon" href="apple-touch-icon-57x57.png" />
 <link rel="apple-touch-icon" sizes="72x72" href="apple-touch-icon-72x72.png" />
-<link rel="apple-touch-icon" sizes="114x114" href="appletouch-icon-114x114.png" />
-<meta name="viewport" content="initial-scale=1.0, user-scalable=no" />
+<link rel="apple-touch-icon" sizes="114x114" href="apple-touch-icon-114x114.png" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black" />
 
 <!---------------------------------------------------------------------------->
 
 <!-- MIT,GPL2 -->
-<script src="http://ajax.googleapis.com/ajax/libs/jquery/1.7.1/jquery.min.js"></script>
-<script>!window.jQuery && document.write('<script src="jquery.min.js"><\/script>')</script>
-
-<!-- MIT,GPL2 -->
-<script type='text/javascript' src='jquery.ba-hashchange.min.js'></script>
-
-<!-- MIT,BSD -->
-<script type='text/javascript' src='modernizr.custom.js'></script>
-
-<!-- MIT,GPL2 -->
-<script type='text/javascript' src='safety.js'></script>
-<script type='text/javascript' src='testing.js'></script>
-<script type='text/javascript' src='rational.js'></script>
-<script type='text/javascript' src='massvector.js'></script>
+<script src="safety.js"></script>
+<script src="testing.js"></script>
+<script src="rational.js"></script>
+<script src="massvector.js"></script>
 
 <!-- MIT -->
-<script type='text/javascript' src='keys.js'></script>
-<script type='text/javascript'>
+<script src="keys.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var showToolbar = document.getElementById('showToolbar');
+  var hideToolbar = document.getElementById('hideToolbar');
+  var toolbar = document.getElementById('toolbar');
+  var showAbout = document.getElementById('showAbout');
+  var about = document.getElementById('about');
+  var aboutShadow = document.getElementById('aboutShadow');
 
-$(function(){
+  showToolbar.style.display = 'none';
 
-  $('#showToolbar').hide().on('click', function(){
-        $('#showToolbar').fadeOut(50);
-        $('#toolbar').fadeIn(100);
-      });
+  showToolbar.addEventListener('click', function () {
+    showToolbar.style.display = 'none';
+    toolbar.style.display = '';
+  });
 
-  $('#hideToolbar').on('click', function(){
-        $('#toolbar').fadeOut(200);
-        $('#showToolbar').fadeIn(50);
-      });
+  hideToolbar.addEventListener('click', function () {
+    toolbar.style.display = 'none';
+    showToolbar.style.display = '';
+  });
 
-  $('#showAbout').on('click', function(){
-        $('#about').fadeToggle('fast');
-      });
-
-  $('#aboutShadow').on('click', function(){
-        $('#about').fadeToggle('fast');
-      });
+  var toggleAbout = function () {
+    about.style.display = about.style.display === 'block' ? 'none' : 'block';
+  };
+  showAbout.addEventListener('click', toggleAbout);
+  aboutShadow.addEventListener('click', toggleAbout);
 });
-
 </script>
 
 <!---------------------------------------------------------------------------->
@@ -73,7 +68,7 @@ $(function(){
 <style>
 body {
   background-color: black;
-  width:  100%;
+  width: 100%;
   height: 100%;
   margin: 0px;
 }
@@ -85,7 +80,7 @@ body {
 
 canvas {
   background-color: black;
-  position: fixed; 
+  position: fixed;
   top: 0px;
   left: 0px;
   width: 100%;
@@ -111,8 +106,10 @@ canvas {
 }
 #aboutText {
   display: block;
-  position: absolute;
+  position: fixed;
   width: 80%;
+  max-height: 80vh;
+  overflow-y: auto;
   top: 10%;
   left: 10%;
   font-size: x-large;
@@ -120,7 +117,6 @@ canvas {
   text-align: justify;
   color: #333;
   background-color: #fff;
-  border: 20px;
   border-radius: 30px;
 }
 #aboutText p {
@@ -140,6 +136,7 @@ canvas {
   padding-left: 1.5ex;
   padding-right: 1.5ex;
   margin: 1ex;
+  cursor: pointer;
 }
 #aboutText a {
   text-decoration: none;
@@ -148,45 +145,21 @@ canvas {
   background-color: #678;
   border-color: #246;
 }
-#aboutText button.flattr {
-  background-color: #795;
-  border-color: #462;
-}
-
-/*
-.fb-comments,
-.fb-comments iframe[style] {
-  width: 100% !important;
-}
-*/
 
 #canvas { z-index: 0; }
 #showToolbar { z-index: 1; }
 #toolbar { z-index: 2; }
-#aboutText { z-index: 4; }
 #aboutShadow { z-index: 3; }
+#aboutText { z-index: 4; }
 </style>
 </head>
 <!----------------------------------------------------------------------------->
 <body>
 
-<!--
-<div id="fb-root"></div>
-<script>
-(function(d, s, id) {
-  var js, fjs = d.getElementsByTagName(s)[0];
-  if (d.getElementById(id)) return;
-  js = d.createElement(s); js.id = id;
-  js.src = "//connect.facebook.net/en_US/all.js#xfbml=1";
-  fjs.parentNode.insertBefore(js, fjs);
-}(document, 'script', 'facebook-jssdk'));
-</script>
--->
-
 <canvas id='canvas'></canvas>
 
 <div class='toolbar' id='toolbar'>
-  <button id='showAbout' class='roundFlat' title='about The Rational Keyboard'><b>?</b></button></a><!--
+  <button id='showAbout' class='roundFlat' title='about The Rational Keyboard'><b>?</b></button><!--
   --><button id='pauseButton' title='pause' class='flatFlat'><b>||</b></button><!--
   --><button id='randomizeButton' title='randomize' class='flatFlat'><b>%</b></button><!--
   --><select id='style' title='set visual style' class='flatFlat'>
@@ -208,59 +181,28 @@ canvas {
     <p>
     The Rational Keyboard is a browser app to play with harmony on the rational number line.
     Imagine a piano with infinitely many keys,
-    <a href='http://en.wikipedia.org/wiki/Just_intonation' title='Just Intonation'>one for each rational number</a>,
+    <a href='https://en.wikipedia.org/wiki/Just_intonation' title='Just Intonation'>one for each rational number</a>,
     and the keys move around and resize based on
-    <a href='http://en.wikipedia.org/wiki/Consonance_and_dissonance' title='Consonance'>what sounds good</a>,
+    <a href='https://en.wikipedia.org/wiki/Consonance_and_dissonance' title='Consonance'>what sounds good</a>,
     using some
     <a href='https://www.google.com/search?q=arnold+tongues'>really cool math</a>.
     </p>
 
     <p>
     Audio is synthesized in background Web Workers and played with
-    <a href='https://developer.mozilla.org/En/HTML/Element/Audio'>HTML5 Audio objects</a>,
+    <a href='https://developer.mozilla.org/en-US/docs/Web/HTML/Element/audio'>HTML5 Audio objects</a>,
     and the interactive visualizations use a
-    <a href='https://developer.mozilla.org/en/HTML/Canvas'>2D HTML5 Canvas</a>.
-    Check out the source at <a href="http://github.com/fritzo/rationalkeyboard">github</a>, or just grab the <a href="http://github.com/fritzo/wavencoderjs">audio encoder</a> for your own apps.
+    <a href='https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API'>2D HTML5 Canvas</a>.
+    Check out the source at <a href="https://github.com/fritzo/rationalkeyboard">github</a>, or just grab the <a href="https://github.com/fritzo/wavencoderjs">audio encoder</a> for your own apps.
     </p>
 
     <p>
-    Audio seems to work best in recent Firefox and Chrome releases,
-    but HTML5 audio is still a young technology.
-    Sometimes pausing helps to unglitch audio.
+      <a href='https://github.com/fritzo/rationalkeyboard'><button class='github'>Fork me on github!</button></a>
+      <a style='float:right' href='https://fritzo.org'>-fritz obermeyer</a>
     </p>
 
-    <p>
-      <a href='http://github.com/fritzo/rationalkeyboard'><button class=github>Fork me on github!</button></a>
-      <a href='http://flattr.com/thing/471573/The-Rational-Keyboard'><button class=flattr>Flattr this!</button></a>
-      <!--
-      <a href="http://flattr.com/thing/471573/The-Rational-Keyboard" target="_blank">
-<img src="http://api.flattr.com/button/flattr-badge-large.png" alt="Flattr this" title="Flattr this" border="0" /></a>
-      -->
-      <a style='float:right' href='http://fritzo.org'>-fritz obermeyer</a>
-    </p>
-
-    <!--
-    <div class="fb-comments" data-href="http://fritzo.org/keys" data-num-posts="5" data-width="470"></div>
-    -->
   </div>
 </div>
 
 </body>
-
-<!-- Google Analytics -->
-<script type="text/javascript">
-if (location.hostname === 'fritzo.org') {
-var _gaq = [['_setAccount', 'UA-28196512-1'], ['_trackPageview']];
-(function() {
-  var ga = document.createElement('script');
-  ga.type = 'text/javascript';
-  ga.async = true;
-  ga.src = 'http://www.google-analytics.com/ga.js';
-  var s = document.getElementsByTagName('script')[0];
-  s.parentNode.insertBefore(ga, s);
-})();
-} // fritzo.org
-</script>
-
 </html>
-
