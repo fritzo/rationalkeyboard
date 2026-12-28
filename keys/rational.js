@@ -222,6 +222,8 @@ var oddPart = function (n) {
 
 /**
  * Dissonance metrics between two Rational pitches (all symmetric in lhs, rhs).
+ * Scales are calibrated so the mean-field Gibbs equilibrium effective key
+ * count Neff = exp(H(p*)) matches the original Euclidean metric (~22 keys).
  */
 Rational.metrics = {
   euclidean: function (lhs, rhs) {
@@ -229,17 +231,17 @@ Rational.metrics = {
   },
   tenney: function (lhs, rhs) {
     var q = Rational.div(lhs, rhs);
-    return 2.15 * Math.log2(q.numer * q.denom);
+    return 4.30 * Math.log2(q.numer * q.denom);
   },
   euler: function (lhs, rhs) {
     var q = Rational.div(lhs, rhs);
-    return 1.15 * gradusSuavitatis(q.numer * q.denom);
+    return 3.00 * gradusSuavitatis(q.numer * q.denom);
   },
   octave: function (lhs, rhs) {
     var q = Rational.div(lhs, rhs);
     var po = oddPart(q.numer);
     var qo = oddPart(q.denom);
-    return 2.15 * Math.log2(po * qo) + 0.7 * Math.abs(Math.log2(q.numer / q.denom));
+    return 4.90 * Math.log2(po * qo) + 1.45 * Math.abs(Math.log2(q.numer / q.denom));
   }
 };
 

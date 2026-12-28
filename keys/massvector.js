@@ -168,9 +168,13 @@ MassVector.boltzmann = function (energy, temperature, out) {
   var I = energy.length;
   var result = out || new MassVector(I);
   var likes = result.likes;
+  var minEnergy = Infinity;
+  for (var i = 0; i < I; ++i) {
+    if (energy[i] < minEnergy) minEnergy = energy[i];
+  }
   var invTemp = -1 / temperature;
   for (var i = 0; i < I; ++i) {
-    likes[i] = Math.exp(energy[i] * invTemp);
+    likes[i] = Math.exp((energy[i] - minEnergy) * invTemp);
   }
   result.normalize();
   return result;
