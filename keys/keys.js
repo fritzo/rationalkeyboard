@@ -100,25 +100,31 @@ var Harmony = function (radius) {
   this.points = Rational.ball(radius);
   this.length = this.points.length;
 
-  var energyMatrix = this.energyMatrix = [];
-  for (var i = 0; i < this.length; ++i) {
-    var row = energyMatrix[i] = [];
-    for (var j = 0; j < this.length; ++j) {
-      row[j] = Rational.dissonance(this.points[i], this.points[j]);
+  var N = this.length;
+  var energyMatrix = this.energyMatrix = new Float64Array(N * N);
+  for (var i = 0; i < N; ++i) {
+    var rowOffset = i * N;
+    var pi = this.points[i];
+    for (var j = i; j < N; ++j) {
+      var d = Rational.dissonance(pi, this.points[j]);
+      energyMatrix[rowOffset + j] = d;
+      energyMatrix[j * N + i] = d;
     }
   }
 
   assert(this.length % 2, 'harmony does not have an odd number of points');
   this.mass = MassVector.degenerate((this.length - 1) / 2, this.length);
   this.dmass = MassVector.zero(this.length);
-  this.prior = MassVector.boltzmann(this.getEnergy(this.mass));
+  this._energyBuf = new Float64Array(this.length);
+  this._priorBuf = new MassVector(this.length);
+  this.prior = MassVector.boltzmann(this.getEnergy(this.mass, this._energyBuf));
 
   this.running = false;
 };
 
 Harmony.prototype = {
 
-  start: function () {
+  start: function (useOwnLoop) {
     if (this.running) return;
     this.running = true;
 
@@ -126,17 +132,18 @@ Harmony.prototype = {
     this.profileCount = 0;
 
     this.lastTime = Date.now();
+    this._useOwnLoop = !!useOwnLoop;
     this.updateTask = undefined;
     this.updateDiffusion();
   },
   stop: function () {
     this.running = false;
     if (this.updateTask !== undefined) {
-      clearTimeout(this.updateTask);
+      cancelAnimationFrame(this.updateTask);
       this.updateTask = undefined;
     }
 
-    if (!testing) {
+    if (!testing && this.profileCount > 0) {
       var profileRate =
         this.profileCount * 1e3 / (Date.now() - this.profileTime);
       log('Harmony update rate = ' + profileRate + ' Hz');
@@ -145,11 +152,12 @@ Harmony.prototype = {
   updateDiffusion: function () {
     var now = Date.now();
     assert(this.lastTime <= now, 'Harmony.lastTime is in future');
-    var dt = now - this.lastTime;
+    var dt = Math.min(500, now - this.lastTime);
     this.lastTime = now;
 
     var priorRate = 1 - Math.exp(-dt * this.priorRateKhz);
-    var newPrior = MassVector.boltzmann(this.getEnergy(this.mass));
+    var energy = this.getEnergy(this.mass, this._energyBuf);
+    var newPrior = MassVector.boltzmann(energy, 1, this._priorBuf);
     this.prior.shiftTowards(newPrior, priorRate);
 
     var sustainRate = 1 - Math.exp(-dt * this.sustainRateKhz);
@@ -157,27 +165,30 @@ Harmony.prototype = {
     this.mass.shiftTowards(newPrior, sustainRate);
 
     var attackDecay = Math.exp(-dt * this.attackKhz);
-    var attackRate = 1 / attackDecay - 1;
+    var attackTransfer = 1 - attackDecay;
     var likes = this.mass.likes;
     var dlikes = this.dmass.likes;
     for (var i = 0, I = likes.length; i < I; ++i) {
-      likes[i] += attackRate * (dlikes[i] *= attackDecay);
+      var d = dlikes[i];
+      if (d !== 0) {
+        likes[i] += attackTransfer * d;
+        dlikes[i] = d * attackDecay;
+      }
     }
 
     if (this.randomizeRate) {
       var sigma = this.randomizeRate * Math.sqrt(dt / 1000) * Math.sqrt(12);
-      var total = this.mass.total();
       for (var i = 0, I = likes.length; i < I; ++i) {
         likes[i] *= Math.exp(sigma * (Math.random() - 0.5));
       }
     }
 
-    if (this.running) {
+    if (this.running && this._useOwnLoop) {
       var harmony = this;
-      this.updateTask = setTimeout(function(){
-            harmony.updateTask = undefined;
-            harmony.updateDiffusion();
-          }, this.delayMs);
+      this.updateTask = requestAnimationFrame(function () {
+        harmony.updateTask = undefined;
+        harmony.updateDiffusion();
+      });
     }
 
     this.profileCount += 1;
@@ -187,12 +198,19 @@ Harmony.prototype = {
     this.dmass.likes[index] += mass;
   },
 
-  getEnergy: function (mass) {
+  getEnergy: function (mass, out) {
+    var N = this.length;
     var energyMatrix = this.energyMatrix;
+    var likes = mass.likes;
     var radiusScale = 1 / mass.total() / this.acuity;
-    var energy = [];
-    for (var i = 0, I = this.length; i < I; ++i) {
-      energy[i] = radiusScale * mass.dot(energyMatrix[i]);
+    var energy = out || new Float64Array(N);
+    for (var i = 0; i < N; ++i) {
+      var rowOffset = i * N;
+      var sum = 0;
+      for (var j = 0; j < N; ++j) {
+        sum += likes[j] * energyMatrix[rowOffset + j];
+      }
+      energy[i] = radiusScale * sum;
     }
     return energy;
   }
@@ -460,19 +478,22 @@ var Keyboard = function (harmony, synthesizer) {
   this.canvas = document.getElementById('canvas');
   this.context = this.canvas.getContext('2d');
   this._pointers = new Map();
+  this._energyBuf = new Float64Array(harmony.length);
+  this._boltzmannBuf = new MassVector(harmony.length);
 
   this.running = false;
 };
 
 Keyboard.prototype = {
 
-  start: function () {
+  start: function (useOwnLoop) {
     if (this.running) return;
     this.running = true;
 
     this.profileTime = Date.now();
     this.profileCount = 0;
 
+    this._useOwnLoop = !!useOwnLoop;
     this.updateTask = undefined;
     this.update();
 
@@ -535,11 +556,11 @@ Keyboard.prototype = {
   stop: function () {
     this.running = false;
     if (this.updateTask !== undefined) {
-      clearTimeout(this.updateTask);
+      cancelAnimationFrame(this.updateTask);
       this.updateTask = undefined;
     }
 
-    if (!testing) {
+    if (!testing && this.profileCount > 0) {
       var profileRate =
         this.profileCount * 1e3 / (Date.now() - this.profileTime);
       log('Keyboard update rate = ' + profileRate + ' Hz');
@@ -581,12 +602,12 @@ Keyboard.prototype = {
     this.updateGeometry();
     this.draw();
 
-    if (this.running) {
+    if (this.running && this._useOwnLoop) {
       var keyboard = this;
-      this.updateTask = setTimeout(function(){
-            keyboard.updateTask = undefined;
-            keyboard.update();
-          }, this.delayMs);
+      this.updateTask = requestAnimationFrame(function () {
+        keyboard.updateTask = undefined;
+        keyboard.update();
+      });
     }
 
     this.profileCount += 1;
@@ -693,13 +714,13 @@ Keyboard.styles['thermal'] = {
     var X = this.harmony.length;
     var Y = Math.floor(2 + Math.sqrt(window.innerHeight));
 
-    var energy = this.harmony.getEnergy(this.harmony.prior);
+    var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
 
     // vertical bands with height-varying temperature
     var geometryYX = [];
     for (var y = 0; y < Y; ++y) {
       var temperature = 1 / (1 - 0.8 * y / (Y-1));
-      var width = MassVector.boltzmann(energy, temperature).likes;
+      var width = MassVector.boltzmann(energy, temperature, this._boltzmannBuf).likes;
 
       var geom = geometryYX[y] = [0];
       for (var x = 0; x < X; ++x) {
@@ -830,7 +851,7 @@ Keyboard.styles['flow'] = {
     var Y = Math.floor(
         2 + Math.sqrt(window.innerHeight + window.innerWidth));
 
-    var energy = this.harmony.getEnergy(this.harmony.prior);
+    var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
     var probs = MassVector.boltzmann(energy);
 
     var keys = this.keys = probs.truncate(keyThresh);
@@ -842,7 +863,7 @@ Keyboard.styles['flow'] = {
 
     // vertical bands of varying width
     var geometryYX = [];
-    var width = new MassVector();
+    var width = new MassVector(K);
     var widthLikes = width.likes;
     for (var y = 0; y < Y; ++y) {
       var y01 = (y + 0.5) / Y * (1 - 0.5 / keyExponent);
@@ -992,7 +1013,7 @@ Keyboard.styles['piano'] = {
     var Y = Math.floor(
         2 + Math.sqrt(window.innerHeight + window.innerWidth));
 
-    var energy = this.harmony.getEnergy(this.harmony.prior);
+    var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
     var probs = MassVector.boltzmann(energy);
 
     var keys = probs.truncate(keyThresh);
@@ -1034,9 +1055,11 @@ Keyboard.styles['piano'] = {
         var x2 = xposLeft[k2];
         var y2 = ypos[k2];
 
-        //var padding = y2 < y ? r2 + r * Math.pow(y2 / y, 2)
-        //                     : r2 * Math.pow(y / y2, 2) + r;
-        var padding = (r2 + r) * Math.pow(2 / (y2 / y + y / y2), 8);
+        var t = 2 / (y2 / y + y / y2);
+        t *= t;
+        t *= t;
+        t *= t;
+        var padding = (r2 + r) * t;
         x = Math.max(x, x2 + padding);
       }
 
@@ -1057,9 +1080,11 @@ Keyboard.styles['piano'] = {
         var x2 = xposRight[k2];
         var y2 = ypos[k2];
 
-        //var padding = y2 < y ? r2 + r * Math.pow(y2 / y, 2)
-        //                     : r2 * Math.pow(y / y2, 2) + r;
-        var padding = (r2 + r) * Math.pow(2 / (y2 / y + y / y2), 8);
+        var t = 2 / (y2 / y + y / y2);
+        t *= t;
+        t *= t;
+        t *= t;
+        var padding = (r2 + r) * t;
         x = Math.max(x, x2 + padding);
       }
 
@@ -1273,7 +1298,7 @@ Keyboard.styles['wedges'] = {
     var Y = Math.floor(
         2 + Math.sqrt(window.innerHeight + window.innerWidth));
 
-    var energy = this.harmony.getEnergy(this.harmony.prior);
+    var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
     var probs = MassVector.boltzmann(energy);
 
     if (this.pitches === undefined) {
@@ -1558,24 +1583,41 @@ var main = function () {
   log('using ' + harmony.length + ' keys');
 
   var running = false;
+  var rafId = null;
+  var tick = function () {
+    if (!running) return;
+    harmony.updateDiffusion();
+    keyboard.update();
+    rafId = requestAnimationFrame(tick);
+  };
   var startRunning = function () {
     if (!running) {
       document.title = 'The Rational Keyboard';
-      harmony.start();
-      keyboard.start();
+      harmony.start(false);
+      keyboard.start(false);
       synthesizer.start();
       running = true;
+      rafId = requestAnimationFrame(tick);
     }
   };
   var stopRunning = function () {
     if (running) {
       document.title = 'The Rational Keyboard (paused)';
+      running = false;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       synthesizer.stop();
       keyboard.stop();
       harmony.stop();
-      running = false;
     }
   };
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && running) {
+      harmony.lastTime = Date.now();
+    }
+  });
 
   var bgUp = '#444444';
   var bgDown = '#662222';

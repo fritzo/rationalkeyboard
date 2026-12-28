@@ -64,9 +64,12 @@ var assertEval = function (message) {
 assertEval.help = 'assertEval(message) throws if eval(message) is false';
 
 var assertEqual = function (actual, expected, message) {
-  if (!(actual instanceof String) || !(expected instanceof String)) {
-    actual = JSON.stringify(actual);
-    expected = JSON.stringify(expected);
+  if (typeof actual !== 'string' || typeof expected !== 'string') {
+    var replacer = function (_k, v) {
+      return ArrayBuffer.isView(v) ? Array.from(v) : v;
+    };
+    actual = JSON.stringify(actual, replacer);
+    expected = JSON.stringify(expected, replacer);
   }
   assert(actual === expected,
     (message || '') +

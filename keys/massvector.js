@@ -11,11 +11,11 @@
 /** @constructor */
 var MassVector = function (init) {
   if (init instanceof MassVector) {
-    this.likes = init.likes.slice();
-  } else if (init instanceof Array) {
-    this.likes = init.slice();
+    this.likes = new Float64Array(init.likes);
+  } else if (Array.isArray(init) || ArrayBuffer.isView(init)) {
+    this.likes = new Float64Array(init);
   } else if (typeof init === 'number') {
-    this.likes = new Array(init);
+    this.likes = new Float64Array(init);
   } else {
     assert(init === undefined,
         'bad MassVector initializer type: ' + (typeof init));
@@ -95,15 +95,19 @@ MassVector.prototype = {
 
   truncate: function (thresh) {
     var oldLikes = this.likes;
-    var newLikes = this.likes = [];
+    var I = oldLikes.length;
     var indices = [];
-    for (var i = 0, I = oldLikes.length, J = 0; i < I; ++i) {
-      var like = oldLikes[i] - thresh;
-      if (like > 0) {
-        newLikes[J] = like;
-        indices[J++] = i;
+    for (var i = 0; i < I; ++i) {
+      if (oldLikes[i] > thresh) {
+        indices.push(i);
       }
     }
+    var K = indices.length;
+    var newLikes = new Float64Array(K);
+    for (var k = 0; k < K; ++k) {
+      newLikes[k] = oldLikes[indices[k]] - thresh;
+    }
+    this.likes = newLikes;
     return indices;
   },
 
@@ -126,43 +130,31 @@ MassVector.prototype = {
 
 MassVector.zero = function (N) {
   assert(0 < N, 'bad length in MassVector.zero: ' + N);
-  var result = new MassVector();
-  var likes = result.likes;
-  for (var i = 0; i < N; ++i) {
-    likes[i] = 0;
-  }
-  return result;
+  return new MassVector(N);
 };
 
 MassVector.degenerate = function (n, N) {
   assert(0 <= n && n < N,
       'bad indices in MassVector.denerate: ' + n + ', ' + N);
-  var result = new MassVector();
-  var likes = result.likes;
-  for (var i = 0; i < N; ++i) {
-    likes[i] = 0;
-  }
-  likes[n] = 1;
+  var result = new MassVector(N);
+  result.likes[n] = 1;
   return result;
 };
 
 MassVector.uniform = function (N) {
   assert(0 < N, 'bad size MassVector.uniform: ' + N);
   var result = new MassVector(N);
-  var likes = result.likes;
-  for (var i = 0; i < N; ++i) {
-    likes[i] = 1/N;
-  }
+  result.likes.fill(1 / N);
   return result;
 };
 
 MassVector.multiply = function (lhs, rhs) {
-  assert(lhs.length === rhs.length,
-      'length mismatch in MassVector.multiply');
-
-  var result = new MassVector();
   var x = lhs.likes;
   var y = rhs.likes;
+  assert(x.length === y.length,
+      'length mismatch in MassVector.multiply');
+
+  var result = new MassVector(x.length);
   var xy = result.likes;
   for (var i = 0, I = x.length; i < I; ++i) {
     xy[i] = x[i] * y[i];
@@ -170,13 +162,15 @@ MassVector.multiply = function (lhs, rhs) {
   return result;
 };
 
-MassVector.boltzmann = function (energy, temperature) {
+MassVector.boltzmann = function (energy, temperature, out) {
   if (temperature === undefined) temperature = 1;
   assert(0 < temperature, 'temperature is not positive: ' + temperature);
-  var result = new MassVector();
+  var I = energy.length;
+  var result = out || new MassVector(I);
   var likes = result.likes;
-  for (var i = 0, I = energy.length; i < I; ++i) {
-    likes[i] = Math.exp(-energy[i] / temperature);
+  var invTemp = -1 / temperature;
+  for (var i = 0; i < I; ++i) {
+    likes[i] = Math.exp(energy[i] * invTemp);
   }
   result.normalize();
   return result;
