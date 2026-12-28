@@ -28,8 +28,8 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
     this.onsetAttackAlpha = 1 - Math.exp(-1 / (0.002 * sampleRate));
     this.onsetDecayMul = Math.exp(-1 / (0.28 * sampleRate));
 
-    // Gentle ~25 Hz DC-blocking high-pass filter state (L/R)
-    this.dcAlpha = Math.exp(-2 * Math.PI * 25 / sampleRate);
+    // Gentle ~10 Hz DC-blocking high-pass filter state (L/R)
+    this.dcAlpha = Math.exp(-2 * Math.PI * 10 / sampleRate);
     this.dcPrevInL = 0;
     this.dcPrevOutL = 0;
     this.dcPrevInR = 0;
@@ -111,9 +111,9 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
       this.im[i] = Math.sin(phi);
 
       if (fHz > 0 && fHz < maxFreq) {
-        // Classic 1/f perceptual weighting with smooth sub-45 Hz rolloff so
-        // inaudible infrasonic rationals (1/12..1/24) do not pump the clipper.
-        const hp = (fHz * fHz) / (fHz * fHz + 45 * 45);
+        // Classic 1/f perceptual weighting with a very gentle 20 Hz rolloff so
+        // bass notes (1/3..1/8) stay full while sub-audible DC/infrasonics stay tame.
+        const hp = (fHz * fHz) / (fHz * fHz + 20 * 20);
         this.weight[i] = (this.centerFreqHz / fHz) * hp;
       } else {
         this.weight[i] = 0;
@@ -159,7 +159,7 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
   _triggerOnset(index, volume) {
     if (index < 0 || index >= this.F) return;
     const next = this.onsetEnergy[index] + volume * this.onsetGain * this.weight[index];
-    this.onsetEnergy[index] = next > 4.0 ? 4.0 : next;
+    this.onsetEnergy[index] = next > 12.0 ? 12.0 : next;
   }
 
   process(_inputs, outputs) {
@@ -244,7 +244,11 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
           susR[t] += s * pR;
         }
         if (oa > 1e-7) {
-          const o = oa * m;
+          // Soft-clip each onset voice individually (matching 2012 onsetworker.js)
+          // so low bass notes (1/4, 1/6, 1/8) gain warm odd harmonics without
+          // intermodulating other simultaneously ringing voices.
+          const rawO = oa * m;
+          const o = rawO * 0.5 / Math.sqrt(1 + rawO * rawO);
           onsL[t] += o * pL;
           onsR[t] += o * pR;
         }
@@ -271,12 +275,11 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
     for (let t = 0; t < N; ++t) {
       mg += (tmg - mg) * mAlpha;
 
-      // Soft-clip sustain and onset separately (as in the original architecture)
-      // then gently limit the combined bus with generous headroom.
+      // Soft-clip sustain and gently bound summed per-voice onsets.
       const sl = susL[t];
       const ol = onsL[t];
-      const mixL = sl * 0.42 / Math.sqrt(1 + sl * sl)
-                 + ol * 0.42 / Math.sqrt(1 + ol * ol);
+      const mixL = sl * 0.45 / Math.sqrt(1 + sl * sl)
+                 + ol / Math.sqrt(1 + 2.2 * ol * ol);
       const hpL = mixL - prevInL + dcAlpha * prevOutL;
       prevInL = mixL;
       prevOutL = hpL;
@@ -285,8 +288,8 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
       if (chR) {
         const sr = susR[t];
         const or = onsR[t];
-        const mixR = sr * 0.42 / Math.sqrt(1 + sr * sr)
-                   + or * 0.42 / Math.sqrt(1 + or * or);
+        const mixR = sr * 0.45 / Math.sqrt(1 + sr * sr)
+                   + or / Math.sqrt(1 + 2.2 * or * or);
         const hpR = mixR - prevInR + dcAlpha * prevOutR;
         prevInR = mixR;
         prevOutR = hpR;
