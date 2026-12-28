@@ -295,13 +295,13 @@ Synthesizer.prototype = {
       var envEnergy = 0;
       for (var i = preDelay; i < length; ++i) {
         var t = (i - preDelay) / sr;
-        var env = Math.exp(-t * 3.0);
+        var env = Math.exp(-t * 1.5);
         if (i - preDelay < fadeIn) {
           env *= (i - preDelay) / fadeIn;
         }
         envEnergy += env * env;
         // Darken cutoff from ~2200 Hz down to ~500 Hz over the decay tail
-        var cutoffHz = 500 + 1700 * Math.exp(-t * 2.5);
+        var cutoffHz = 500 + 1700 * Math.exp(-t * 1.2);
         var alpha = 1 - Math.exp(-2 * Math.PI * cutoffHz / sr);
         var white = Math.random() * 2 - 1;
         lp += alpha * (white - lp);
@@ -377,7 +377,7 @@ Synthesizer.prototype = {
         if (ctx.createConvolver) {
           var convolver = ctx.createConvolver();
           convolver.normalize = false;
-          convolver.buffer = synth._createReverbImpulse(ctx, 2.2);
+          convolver.buffer = synth._createReverbImpulse(ctx, 4.0);
           var wetGain = ctx.createGain();
           wetGain.gain.value = 0.45;
           node.connect(convolver);

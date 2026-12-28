@@ -21,10 +21,12 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
     this.maxVoices = 32;
 
     // Smoothing & envelope constants (computed from AudioWorkletGlobalScope sampleRate)
+    // 200ms sustain smoothing matches the organic bloom of the original 200ms
+    // overlapping windows and smoothly fades voices entering/leaving the top 32.
     this.masterAlpha = 1 - Math.exp(-1 / (0.025 * sampleRate));
-    this.sustainAlpha = 1 - Math.exp(-1 / (0.04 * sampleRate));
+    this.sustainAlpha = 1 - Math.exp(-1 / (0.20 * sampleRate));
     this.onsetAttackAlpha = 1 - Math.exp(-1 / (0.002 * sampleRate));
-    this.onsetDecayMul = Math.exp(-1 / (0.22 * sampleRate));
+    this.onsetDecayMul = Math.exp(-1 / (0.28 * sampleRate));
 
     // Gentle ~25 Hz DC-blocking high-pass filter state (L/R)
     this.dcAlpha = Math.exp(-2 * Math.PI * 25 / sampleRate);
@@ -74,8 +76,6 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
     this.re = new Float64Array(F);
     this.im = new Float64Array(F);
     this.weight = new Float32Array(F);
-    this.h2Gain = new Float32Array(F);
-    this.h3Gain = new Float32Array(F);
     this.panL = new Float32Array(F);
     this.panR = new Float32Array(F);
 
@@ -115,15 +115,8 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
         // inaudible infrasonic rationals (1/12..1/24) do not pump the clipper.
         const hp = (fHz * fHz) / (fHz * fHz + 45 * 45);
         this.weight[i] = (this.centerFreqHz / fHz) * hp;
-
-        // Subtle warm 2nd harmonic in the low/mid register only, preserving
-        // the velvety dark spectral tilt of the original 2012 instrument.
-        this.h2Gain[i] = 2 * fHz < maxFreq ? 0.08 / (1 + fHz / 300) : 0;
-        this.h3Gain[i] = 3 * fHz < maxFreq ? 0.03 / (1 + fHz / 220) : 0;
       } else {
         this.weight[i] = 0;
-        this.h2Gain[i] = 0;
-        this.h3Gain[i] = 0;
       }
 
       // Subtle stereo spread matching left-to-right pitch layout
@@ -144,13 +137,13 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
       scratch[i] = mass[i];
     }
 
-    // Smoothly focus on the top `maxVoices` consonant keys (matching the 2012
-    // synth's voice limit) by subtracting the cutoff mass so voices enter and
-    // leave continuously without background dissonant hash.
+    // Focus on the top `maxVoices` consonant keys (matching the 2012 synth's
+    // 32-voice limit) using exact Math.sqrt(mass[i]) so diffusion dynamics are
+    // not warped; `sustainAlpha` (200ms) handles smooth entry/exit crossfades.
     let cutoff = 0;
     if (this.maxVoices < F) {
       scratch.sort();
-      cutoff = scratch[F - this.maxVoices - 1];
+      cutoff = scratch[F - this.maxVoices];
     }
 
     // 1.15x balances continuous sustain level against onsets with ample headroom.
@@ -158,8 +151,8 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
     const weight = this.weight;
     const target = this.targetSustain;
     for (let i = 0; i < F; ++i) {
-      const m = mass[i] - cutoff;
-      target[i] = m > 0 ? gain * Math.sqrt(m) * weight[i] : 0;
+      const m = mass[i];
+      target[i] = m >= cutoff && m > 0 ? gain * Math.sqrt(m) * weight[i] : 0;
     }
   }
 
@@ -209,8 +202,6 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
     const targetSustain = this.targetSustain;
     const onsetAmp = this.onsetAmp;
     const onsetEnergy = this.onsetEnergy;
-    const h2Gain = this.h2Gain;
-    const h3Gain = this.h3Gain;
     const panL = this.panL;
     const panR = this.panR;
 
@@ -235,8 +226,6 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
       const sw = sinW[i];
       let r = re[i];
       let m = im[i];
-      const g2 = h2Gain[i];
-      const g3 = h3Gain[i];
       const pL = panL[i];
       const pR = panR[i];
 
@@ -249,17 +238,13 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
         oe *= onsetDecayMul;
         oa += (oe - oa) * onsetAttackAlpha;
 
-        // Fundamental + warm 2nd & 3rd harmonics via Chebyshev/double-angle identities:
-        // sin(2θ) = 2*cos(θ)*sin(θ), sin(3θ) = sin(θ)*(3 - 4*sin²(θ))
-        const wave = m + g2 * (2 * r * m) + g3 * (m * (3 - 4 * m * m));
-
         if (cs > 1e-7) {
-          const s = cs * wave;
+          const s = cs * m;
           susL[t] += s * pL;
           susR[t] += s * pR;
         }
         if (oa > 1e-7) {
-          const o = oa * wave;
+          const o = oa * m;
           onsL[t] += o * pL;
           onsR[t] += o * pR;
         }
