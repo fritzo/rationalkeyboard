@@ -279,6 +279,43 @@ Synthesizer.prototype = {
     this._audioPrompt.style.display = needsUnlock ? 'block' : 'none';
   },
 
+  _createReverbImpulse: function (ctx, durationSec) {
+    var sr = ctx.sampleRate;
+    var length = Math.floor(sr * durationSec);
+    var preDelay = Math.floor(sr * 0.012);
+    var fadeIn = Math.floor(sr * 0.02);
+    var impulse = ctx.createBuffer(2, length, sr);
+
+    for (var ch = 0; ch < 2; ++ch) {
+      var data = impulse.getChannelData(ch);
+      // Warm diffuse hall tail with progressive high-frequency damping
+      var lp = 0;
+      for (var i = preDelay; i < length; ++i) {
+        var t = (i - preDelay) / sr;
+        var env = Math.exp(-t * 3.0);
+        if (i - preDelay < fadeIn) {
+          env *= (i - preDelay) / fadeIn;
+        }
+        // Darken cutoff from ~2200 Hz down to ~500 Hz over the decay tail
+        var cutoffHz = 500 + 1700 * Math.exp(-t * 2.5);
+        var alpha = 1 - Math.exp(-2 * Math.PI * cutoffHz / sr);
+        var white = Math.random() * 2 - 1;
+        lp += alpha * (white - lp);
+        data[i] = lp * env;
+      }
+      // Normalize impulse energy so wet gain stays predictable across sample rates
+      var energy = 0;
+      for (var i = 0; i < length; ++i) {
+        energy += data[i] * data[i];
+      }
+      var norm = energy > 0 ? 1 / Math.sqrt(energy) : 1;
+      for (var i = 0; i < length; ++i) {
+        data[i] *= norm;
+      }
+    }
+    return impulse;
+  },
+
   _ensureAudio: function () {
     if (this._initPromise) return this._initPromise;
 
@@ -306,7 +343,24 @@ Synthesizer.prototype = {
           numberOfOutputs: 1,
           outputChannelCount: [2]
         });
-        node.connect(ctx.destination);
+
+        // Blend dry signal with a warm procedural stereo hall reverb
+        var dryGain = ctx.createGain();
+        dryGain.gain.value = 0.72;
+        node.connect(dryGain);
+        dryGain.connect(ctx.destination);
+
+        if (ctx.createConvolver) {
+          var convolver = ctx.createConvolver();
+          convolver.normalize = false;
+          convolver.buffer = synth._createReverbImpulse(ctx, 2.4);
+          var wetGain = ctx.createGain();
+          wetGain.gain.value = 0.58;
+          node.connect(convolver);
+          convolver.connect(wetGain);
+          wetGain.connect(ctx.destination);
+        }
+
         node.port.postMessage({
           type: 'init',
           freqsHz: synth.freqsHz,
