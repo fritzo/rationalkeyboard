@@ -41,8 +41,8 @@ var config = {
   keyboard: {
     updateHz: 30,
     piano: {
-      heightExp: 0.25,
-      widthExp: 1/3,
+      heightExp: 0.22,
+      widthHalfY: 0.42,
       cornerRadius: 1/3
     },
     wedges: {
@@ -1231,7 +1231,8 @@ Keyboard.styles['piano'] = {
   updateGeometry: function () {
     var cfg = config.keyboard['piano'];
     var heightExp = cfg.heightExp;
-    var widthExp = cfg.widthExp;
+    var c2 = cfg.widthHalfY * cfg.widthHalfY;
+    var c4 = c2 * c2;
 
     var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
     var probs = MassVector.boltzmann(energy, 1, this._boltzmannBuf);
@@ -1250,8 +1251,13 @@ Keyboard.styles['piano'] = {
     for (var k = 0; k < K; ++k) {
       keys[k] = k;
       var u = likes[k] * invPmax;
-      ypos[k] = u > 0 ? Math.max(1e-12, Math.pow(u, heightExp)) : 1e-12;
-      radii[k] = u > 0 ? Math.pow(u, widthExp) : 0;
+      var y = u > 0 ? Math.max(1e-12, Math.pow(u, heightExp)) : 1e-12;
+      ypos[k] = y;
+      // Smooth Hill S-curve: saturates near y=1 (preventing overly wide 1/1 keys)
+      // and tapers as y^4 for tiny tail keys so heavy-tailed metrics stay plush.
+      var y2 = y * y;
+      var y4 = y2 * y2;
+      radii[k] = y4 / (y4 + c4);
     }
 
     // Pass 1: hard constrain to left
