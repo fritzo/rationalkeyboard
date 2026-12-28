@@ -276,7 +276,8 @@ Synthesizer.prototype = {
 
   _updateAudioPrompt: function () {
     if (!this._audioPrompt || testing) return;
-    var needsUnlock = this.running && this.context && this.context.state === 'suspended';
+    var needsUnlock = this.running && this.context &&
+      this.context.state !== 'running' && this.context.state !== 'closed';
     this._audioPrompt.style.display = needsUnlock ? 'block' : 'none';
   },
 
@@ -339,6 +340,9 @@ Synthesizer.prototype = {
     var synth = this;
     var ctx = this.context = new AudioCtx();
     ctx.addEventListener('statechange', function () {
+      if (ctx.state === 'running' && synth.running) {
+        synth.update();
+      }
       synth._updateAudioPrompt();
     });
     this._updateAudioPrompt();
@@ -427,9 +431,10 @@ Synthesizer.prototype = {
 
   unlock: function () {
     this._ensureAudio();
-    if (this.context && this.context.state === 'suspended') {
+    if (this.context && this.context.state !== 'running' && this.context.state !== 'closed') {
       var synth = this;
       this.context.resume().then(function () {
+        if (synth.running) synth.update();
         synth._updateAudioPrompt();
       }).catch(function () {});
     }
@@ -440,7 +445,7 @@ Synthesizer.prototype = {
     this.running = true;
 
     this._ensureAudio();
-    if (this.context && this.context.state === 'suspended') {
+    if (this.context && this.context.state !== 'running' && this.context.state !== 'closed') {
       this.context.resume().catch(function () {});
     }
     if (this._ready && this.node) {
@@ -1759,6 +1764,8 @@ var main = function () {
     synthesizer.unlock();
   };
   window.addEventListener('pointerdown', unlockAudio, { capture: true });
+  window.addEventListener('touchend', unlockAudio, { capture: true });
+  window.addEventListener('click', unlockAudio, { capture: true });
   window.addEventListener('keydown', unlockAudio, { capture: true });
   var audioPrompt = document.getElementById('audioPrompt');
   if (audioPrompt) {
