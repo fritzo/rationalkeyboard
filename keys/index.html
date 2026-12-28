@@ -127,6 +127,51 @@ canvas {
   background-color: rgba(80, 80, 88, 0.95);
 }
 
+#pinnedBar {
+  display: none;
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 2;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 260px);
+  background-color: rgba(34, 34, 38, 0.88);
+  color: #f0f0f0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px;
+  padding: 4px 8px 4px 10px;
+  font-family: helvetica, verdana, sans-serif;
+  font-size: 13px;
+}
+#pinnedBar .pin-chip {
+  background-color: rgba(160, 48, 48, 0.85);
+  color: white;
+  border: none;
+  border-radius: 10px;
+  padding: 2px 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+#pinnedBar .pin-chip:hover {
+  background-color: rgba(200, 64, 64, 0.95);
+}
+#pinnedBar .pin-clear {
+  background: transparent;
+  color: #ccc;
+  border: none;
+  border-radius: 10px;
+  padding: 2px 6px;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+}
+#pinnedBar .pin-clear:hover {
+  color: white;
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
 #about {
   display: none;
 }
@@ -195,11 +240,13 @@ canvas {
 <canvas id='canvas'></canvas>
 
 <button id='audioPrompt' type='button' title='enable audio'>Click or tap anywhere for sound</button>
+<div id='pinnedBar' aria-label='pinned drones'></div>
 
 <div class='toolbar' id='toolbar'>
   <button id='showAbout' class='roundFlat' title='about The Rational Keyboard'><b>?</b></button><!--
-  --><button id='pauseButton' title='pause' class='flatFlat'><b>||</b></button><!--
-  --><button id='randomizeButton' title='randomize' class='flatFlat'><b>%</b></button><!--
+  --><button id='pauseButton' title='pause (Esc)' class='flatFlat'><b>||</b></button><!--
+  --><button id='randomizeButton' title='randomize (Space)' class='flatFlat'><b>%</b></button><!--
+  --><button id='pinButton' title='pin drones (or right-click / Shift+click keys)' class='flatFlat'><b>&#x25C9;</b></button><!--
   --><select id='style' title='set visual style' class='flatFlat'>
     <option value='wedges'>wedges</option>
     <option value='piano'>piano</option>
@@ -233,6 +280,13 @@ canvas {
     and the interactive visualizations use a
     <a href='https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API'>2D HTML5 Canvas</a>.
     Check out the source at <a href="https://github.com/fritzo/rationalkeyboard">github</a>.
+    </p>
+
+    <p>
+    Click or swipe keys to play, hold any key to sustain, and right-click
+    (or Shift+click, or toggle <b>&#x25C9;</b>) to pin one or more continuous
+    drones. Press <b>Esc</b> to clear drones (or pause) and <b>Space</b> to
+    toggle random drift.
     </p>
 
     <p>

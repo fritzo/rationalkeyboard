@@ -23,6 +23,8 @@ var config = {
     sustainSec: 1.0,
     attackSec: 0.1,
     backgroundGain: 0.3,
+    holdMassPerSec: 1.4,
+    pinMassPerSec: 0.55,
     updateHz: 60,
     randomizeRate: 0,
   },
@@ -112,6 +114,8 @@ var Harmony = function (radius) {
   assert(this.length % 2, 'harmony does not have an odd number of points');
   this.mass = MassVector.degenerate((this.length - 1) / 2, this.length);
   this.dmass = MassVector.zero(this.length);
+  this.pinned = new Set();
+  this.pinMassPerSec = config.harmony.pinMassPerSec;
   this._energyBuf = new Float64Array(this.length);
   this._priorBuf = new MassVector(this.length);
   this.prior = MassVector.boltzmann(this.getEnergy(this.mass, this._energyBuf));
@@ -173,6 +177,13 @@ Harmony.prototype = {
       }
     }
 
+    if (this.pinned.size > 0 && dt > 0) {
+      var pinAdd = this.pinMassPerSec * (dt / 1000);
+      this.pinned.forEach(function (idx) {
+        likes[idx] += pinAdd;
+      });
+    }
+
     if (this.randomizeRate) {
       var sigma = this.randomizeRate * Math.sqrt(dt / 1000) * Math.sqrt(12);
       for (var i = 0, I = likes.length; i < I; ++i) {
@@ -193,6 +204,24 @@ Harmony.prototype = {
 
   updateAddMass: function (index, mass) {
     this.dmass.likes[index] += mass;
+  },
+
+  togglePin: function (index) {
+    if (this.pinned.has(index)) {
+      this.pinned.delete(index);
+      return false;
+    } else {
+      this.pinned.add(index);
+      return true;
+    }
+  },
+
+  clearPins: function () {
+    this.pinned.clear();
+  },
+
+  isPinned: function (index) {
+    return this.pinned.has(index);
   },
 
   getEnergy: function (mass, out) {
@@ -243,6 +272,25 @@ test('Harmony.updateDiffusion', function(){
   for (var i = 0; i < likes.length; ++i) {
     assert(likes[i] > 0, 'likes is not positive: ' + JSON.stringify(likes));
   }
+});
+
+test('Harmony.pinned', function(){
+  var harmony = new Harmony(4);
+  var idx1 = 1, idx2 = 3;
+  assert(harmony.togglePin(idx1) === true, 'pin should return true');
+  assert(harmony.togglePin(idx2) === true, 'second pin should return true');
+  assert(harmony.isPinned(idx1) && harmony.isPinned(idx2), 'both keys should be pinned');
+  assert(harmony.pinned.size === 2, 'should have 2 pinned keys');
+
+  var before = harmony.mass.likes[idx1];
+  harmony.lastTime = Date.now() - 200;
+  harmony.updateDiffusion();
+  assert(harmony.mass.likes[idx1] > before, 'pinned key should gain mass');
+
+  assert(harmony.togglePin(idx1) === false, 'unpin should return false');
+  assert(!harmony.isPinned(idx1) && harmony.isPinned(idx2), 'only idx2 should remain pinned');
+  harmony.clearPins();
+  assert(harmony.pinned.size === 0, 'clearPins should remove all pins');
 });
 
 //------------------------------------------------------------------------------
@@ -551,6 +599,9 @@ var Keyboard = function (harmony, synthesizer) {
   this._pointers = new Map();
   this._energyBuf = new Float64Array(harmony.length);
   this._boltzmannBuf = new MassVector(harmony.length);
+  this.pinMode = false;
+  this.onPinChange = null;
+  this._lastUpdateTime = Date.now();
 
   this.running = false;
 };
@@ -563,6 +614,7 @@ Keyboard.prototype = {
 
     this.profileTime = Date.now();
     this.profileCount = 0;
+    this._lastUpdateTime = Date.now();
 
     this._useOwnLoop = !!useOwnLoop;
     this.updateTask = undefined;
@@ -581,43 +633,68 @@ Keyboard.prototype = {
     var canvas = this.canvas;
     this._pointers.clear();
 
+    this._onContextMenu = function (e) {
+      e.preventDefault();
+    };
     this._onPointerDown = function (e) {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      e.preventDefault(); // avoid selecting buttons or scrolling
       var x = e.clientX / window.innerWidth;
       var y = e.clientY / window.innerHeight;
-      if (keyboard.updateSwipe === null) {
-        keyboard.click(x, y);
-      } else {
-        if (canvas.setPointerCapture) {
-          try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+
+      // Right-click, Shift+click, or active Pin mode toggles a drone pin.
+      if (e.button === 2 || e.shiftKey || keyboard.pinMode) {
+        e.preventDefault();
+        var pinIdx = keyboard.hitTest(x, y);
+        if (pinIdx >= 0) {
+          keyboard.togglePin(pinIdx);
         }
-        keyboard._pointers.set(e.pointerId, {
-          x0: x, y0: y, x1: x, y1: y, swiped: false
-        });
+        return;
       }
+
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault(); // avoid selecting buttons or scrolling
+
+      if (canvas.setPointerCapture) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+
+      var idx = keyboard.hitTest(x, y);
+      if (idx >= 0) {
+        keyboard.onclick(idx);
+      }
+
+      keyboard._pointers.set(e.pointerId, {
+        x0: x, y0: y, x1: x, y1: y,
+        heldIndex: idx,
+        downTime: Date.now(),
+        swiped: false
+      });
     };
     this._onPointerMove = function (e) {
       var p = keyboard._pointers.get(e.pointerId);
       if (!p) return;
-      p.x1 = e.clientX / window.innerWidth;
-      p.y1 = e.clientY / window.innerHeight;
+      var x = e.clientX / window.innerWidth;
+      var y = e.clientY / window.innerHeight;
+      p.x1 = x;
+      p.y1 = y;
+      if (keyboard.updateSwipe === null) {
+        var idx = keyboard.hitTest(x, y);
+        if (idx !== p.heldIndex) {
+          p.heldIndex = idx;
+          if (idx >= 0) {
+            keyboard.onswipe([idx]);
+          }
+        }
+      }
     };
     this._onPointerUp = function (e) {
-      var p = keyboard._pointers.get(e.pointerId);
-      if (!p) return;
       keyboard._pointers.delete(e.pointerId);
-      if (!p.swiped) {
-        keyboard.click(
-            e.clientX / window.innerWidth,
-            e.clientY / window.innerHeight);
-      }
       e.preventDefault();
     };
     this._onPointerCancel = function (e) {
       keyboard._pointers.delete(e.pointerId);
     };
 
+    canvas.addEventListener('contextmenu', this._onContextMenu);
     canvas.addEventListener('pointerdown', this._onPointerDown);
     canvas.addEventListener('pointermove', this._onPointerMove);
     canvas.addEventListener('pointerup', this._onPointerUp);
@@ -639,10 +716,12 @@ Keyboard.prototype = {
 
     var canvas = this.canvas;
     if (this._onPointerDown) {
+      canvas.removeEventListener('contextmenu', this._onContextMenu);
       canvas.removeEventListener('pointerdown', this._onPointerDown);
       canvas.removeEventListener('pointermove', this._onPointerMove);
       canvas.removeEventListener('pointerup', this._onPointerUp);
       canvas.removeEventListener('pointercancel', this._onPointerCancel);
+      this._onContextMenu = null;
       this._onPointerDown = null;
       this._onPointerMove = null;
       this._onPointerUp = null;
@@ -652,23 +731,36 @@ Keyboard.prototype = {
   },
 
   update: function () {
-    if (this.updateSwipe !== null) {
-      if (this._pointers.size > 0) {
-        var keyboard = this;
-        this._pointers.forEach(function (p) {
+    var now = Date.now();
+    var dtSec = Math.min(0.1, Math.max(0, (now - this._lastUpdateTime) / 1000));
+    this._lastUpdateTime = now;
+
+    if (this._pointers.size > 0) {
+      var keyboard = this;
+      var holdRate = config.harmony.holdMassPerSec;
+      this._pointers.forEach(function (p) {
+        if (keyboard.updateSwipe !== null) {
           keyboard.swipeX0 = p.x0;
           keyboard.swipeY0 = p.y0;
           keyboard.swipeX1 = p.x1;
           keyboard.swipeY1 = p.y1;
           keyboard._swiped = p.swiped;
+          keyboard._lastSwipedIndex = -1;
           keyboard.updateSwipe();
           p.x0 = keyboard.swipeX0;
           p.y0 = keyboard.swipeY0;
           p.swiped = keyboard._swiped;
-        });
-      } else if (this.swipeX0 !== undefined) {
-        this.updateSwipe();
-      }
+          if (keyboard._lastSwipedIndex >= 0) {
+            p.heldIndex = keyboard._lastSwipedIndex;
+          }
+        }
+        // Continuously inject sustain mass while a pointer is held on a key
+        if (p.heldIndex >= 0 && now - p.downTime > 120 && dtSec > 0) {
+          keyboard.harmony.updateAddMass(p.heldIndex, holdRate * dtSec);
+        }
+      });
+    } else if (this.updateSwipe !== null && this.swipeX0 !== undefined) {
+      this.updateSwipe();
     }
     this.updateGeometry();
     this.draw();
@@ -684,6 +776,38 @@ Keyboard.prototype = {
     this.profileCount += 1;
   },
 
+  click: function (x01, y01) {
+    var index = this.hitTest(x01, y01);
+    if (index >= 0) {
+      this.onclick(index);
+    }
+  },
+
+  togglePin: function (index) {
+    var pinned = this.harmony.togglePin(index);
+    if (pinned) {
+      var gain = config.synth.clickGain * 0.7;
+      this.harmony.updateAddMass(index, gain);
+      this.synthesizer.playOnset(index, gain);
+    }
+    if (this.onPinChange) {
+      this.onPinChange();
+    }
+  },
+
+  drawPinMarker: function (context, x, y, r) {
+    var rad = Math.max(3, Math.min(5.5, r || 4.5));
+    context.save();
+    context.beginPath();
+    context.arc(x, y, rad, 0, 2 * Math.PI);
+    context.fillStyle = '#ff5252';
+    context.fill();
+    context.lineWidth = 1.5;
+    context.strokeStyle = 'rgba(0,0,0,0.8)';
+    context.stroke();
+    context.restore();
+  },
+
   onclick: function (index) {
     var gain = config.synth.clickGain;
     this.harmony.updateAddMass(index, gain);
@@ -691,10 +815,13 @@ Keyboard.prototype = {
   },
   onswipe: function (indices) {
     this._swiped = true;
+    if (indices.length > 0) {
+      this._lastSwipedIndex = indices[indices.length - 1];
+    }
     var gain = config.synth.swipeGain;
     for (var i = 0, I = indices.length; i < I; ++i) {
       var index = indices[i];
-      this.synthesizer.playOnset(index, gain); // works poorly in firefox
+      this.synthesizer.playOnset(index, gain);
       this.harmony.updateAddMass(index, gain);
     }
   },
@@ -881,12 +1008,18 @@ Keyboard.styles['thermal'] = {
         context.fillText(point.numer, posXnumer, posY - 7);
         context.fillText(bar, posXbar, posY - 1);
         context.fillText(point.denom, posXdenom, posY + 7);
+        if (this.harmony.isPinned(x)) {
+          this.drawPinMarker(context, posXdenom, posY + 18, 4);
+        }
+      } else if (this.harmony.isPinned(x)) {
+        var px = W * (geom[x][Y-1] + geom[x+1][Y-1]) / 2;
+        this.drawPinMarker(context, px, 14, 4);
       }
     }
   },
 
   /** @this {Keyboard} */
-  click: function (x01, y01) {
+  hitTest: function (x01, y01) {
     var geom = this.geometry;
     var X = geom.length - 1;
     var Y = geom[0].length;
@@ -900,10 +1033,10 @@ Keyboard.styles['thermal'] = {
 
     for (var x = 0; x < X; ++x) {
       if (x01 <= w0 * geom[x+1][y0] + w1 * geom[x+1][y1]) {
-        this.onclick(x);
-        break;
+        return x;
       }
     }
+    return -1;
   },
   updateSwipe: null
 };
@@ -1044,11 +1177,14 @@ Keyboard.styles['flow'] = {
       context.fillText(point.numer, posX, posY - 8);
       context.fillText(bar, posX, posY - 1);
       context.fillText(point.denom, posX, posY + 8);
+      if (this.harmony.isPinned(keys[k])) {
+        this.drawPinMarker(context, posX, posY + 18, 4);
+      }
     }
   },
 
   /** @this {Keyboard} */
-  click: function (x01, y01) {
+  hitTest: function (x01, y01) {
     var geom = this.geometry;
     var K = geom.length - 1;
     var Y = geom[0].length;
@@ -1062,10 +1198,10 @@ Keyboard.styles['flow'] = {
 
     for (var k = 0; k < K; ++k) {
       if (x01 <= w0 * geom[k+1][y0] + w1 * geom[k+1][y1]) {
-        this.onclick(this.keys[k]);
-        break;
+        return this.keys[k];
       }
     }
+    return -1;
   },
   updateSwipe: null
 };
@@ -1284,6 +1420,10 @@ Keyboard.styles['piano'] = {
       context.fill();
       context.stroke();
 
+      if (this.harmony.isPinned(keys[k])) {
+        this.drawPinMarker(context, Wx, Math.max(10, Hy - (Wr < 6 ? 8 : 34 + 2/3 * (Wr - 6))), Math.min(5, Wr * 0.45));
+      }
+
       if (Wr < 6) continue;
       Hy -= 2/3 * (Wr - 6);
       var point = points[keys[k]];
@@ -1296,7 +1436,7 @@ Keyboard.styles['piano'] = {
   },
 
   /** @this {Keyboard} */
-  click: function (x01, y01) {
+  hitTest: function (x01, y01) {
     var keys = this.keys;
     var depthSorted = this.depthSorted;
     var radii = this.radii;
@@ -1309,11 +1449,11 @@ Keyboard.styles['piano'] = {
       if (y01 <= ypos[k]) {
         var r = Math.abs(x01 - xpos[k]);
         if (r <= radii[k]) {
-          this.onclick(keys[k]);
-          break;
+          return keys[k];
         }
       }
     }
+    return -1;
   },
   /** @this {Keyboard} */
   updateSwipe: function () {
@@ -1526,6 +1666,10 @@ Keyboard.styles['wedges'] = {
       //context.lineTo(Wxt + 0.5, 0);
       //context.fill();
 
+      if (this.harmony.isPinned(keys[k])) {
+        this.drawPinMarker(context, Wxb, Math.max(10, Hy - 10), Math.min(5, Math.max(3, Wr * 0.45)));
+      }
+
       if (color[k] < 0.1) continue;
       var point = points[keys[k]];
       var bar = fracBars[(point.numer > 9) + (point.denom > 9)];
@@ -1536,7 +1680,7 @@ Keyboard.styles['wedges'] = {
   },
 
   /** @this {Keyboard} */
-  click: function (x01, y01) {
+  hitTest: function (x01, y01) {
     var keys = this.keys;
     var depthSorted = this.depthSorted;
     var radii = this.radii;
@@ -1551,11 +1695,11 @@ Keyboard.styles['wedges'] = {
         var y = y01 / ypos[k];
         var r = Math.abs(y * xbot[k] + (1-y) * xtop[k] - x01);
         if (r <= y * radii[k]) {
-          this.onclick(keys[k]);
-          break;
+          return keys[k];
         }
       }
     }
+    return -1;
   },
   /** @this {Keyboard} */
   updateSwipe: function () {
@@ -1617,6 +1761,8 @@ var main = function () {
   var styleEl = document.getElementById('style');
   var pauseButton = document.getElementById('pauseButton');
   var randomizeButton = document.getElementById('randomizeButton');
+  var pinButton = document.getElementById('pinButton');
+  var pinnedBar = document.getElementById('pinnedBar');
   var style = config.keyboard.defaultStyle;
 
   var parseHash = function () {
@@ -1722,12 +1868,69 @@ var main = function () {
       randomizeButton.style.backgroundColor = bgUp;
     }
   };
+  var renderPinnedBar = function () {
+    if (!pinnedBar) return;
+    if (harmony.pinned.size === 0) {
+      pinnedBar.style.display = 'none';
+      pinnedBar.innerHTML = '';
+      return;
+    }
+    var indices = Array.from(harmony.pinned).sort(function (a, b) { return a - b; });
+    pinnedBar.innerHTML = '';
+    var label = document.createElement('span');
+    label.textContent = '\u25C9';
+    label.style.color = '#ff6b6b';
+    pinnedBar.appendChild(label);
+
+    for (var i = 0; i < indices.length; ++i) {
+      (function (idx) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'pin-chip';
+        chip.textContent = harmony.points[idx].toString();
+        chip.title = 'Unpin ' + chip.textContent;
+        chip.addEventListener('click', function () {
+          harmony.togglePin(idx);
+          renderPinnedBar();
+        });
+        pinnedBar.appendChild(chip);
+      })(indices[i]);
+    }
+
+    var clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'pin-clear';
+    clearBtn.textContent = '\u00D7';
+    clearBtn.title = 'Clear all pinned drones (Esc)';
+    clearBtn.addEventListener('click', function () {
+      harmony.clearPins();
+      renderPinnedBar();
+    });
+    pinnedBar.appendChild(clearBtn);
+    pinnedBar.style.display = 'flex';
+  };
+  keyboard.onPinChange = renderPinnedBar;
+
+  var togglePinMode = function () {
+    keyboard.pinMode = !keyboard.pinMode;
+    pinButton.style.backgroundColor = keyboard.pinMode ? bgDown : bgUp;
+  };
 
   pauseButton.addEventListener('click', toggleRunning);
   randomizeButton.addEventListener('click', toggleRandom);
+  if (pinButton) {
+    pinButton.addEventListener('click', togglePinMode);
+  }
   document.addEventListener('keyup', function (e) {
     switch (e.key) {
-      case 'Escape': toggleRunning(); break;
+      case 'Escape':
+        if (harmony.pinned.size > 0) {
+          harmony.clearPins();
+          renderPinnedBar();
+        } else {
+          toggleRunning();
+        }
+        break;
       case ' ': toggleRandom(); break;
     }
   });
