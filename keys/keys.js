@@ -41,18 +41,18 @@ var config = {
   keyboard: {
     updateHz: 30,
     piano: {
-      keyThresh: 1e-4,
-      temperature: 3,
+      heightExp: 0.25,
+      widthExp: 1/3,
       cornerRadius: 1/3
     },
     wedges: {
-      keyThresh: 1e-4,
+      heightExp: 0.25,
       temperature: 3,
       cornerRadius: 1/3,
       textHeight: 28
     },
     spiral: {
-      keyThresh: 1e-4
+      sizeExp: 0.30
     },
     defaultStyle: 'piano'
   }
@@ -1229,90 +1229,89 @@ Keyboard.styles['piano'] = {
 
   /** @this {Keyboard} */
   updateGeometry: function () {
-    var keyThresh = config.keyboard['piano'].keyThresh;
-    var temperature = config.keyboard['piano'].temperature;
-
-    var X = this.harmony.length;
-    var Y = Math.floor(
-        2 + Math.sqrt(window.innerHeight + window.innerWidth));
+    var cfg = config.keyboard['piano'];
+    var heightExp = cfg.heightExp;
+    var widthExp = cfg.widthExp;
 
     var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
-    var probs = MassVector.boltzmann(energy);
+    var probs = MassVector.boltzmann(energy, 1, this._boltzmannBuf);
+    var likes = probs.likes;
+    var K = likes.length;
 
-    var keys = probs.truncate(keyThresh);
-    var K = keys.length;
-    if (testing) {
-      assert(probs.likes.length === keys.length, 'probs,keys length mismatch');
-      for (var k = 0; k < K; ++k) {
-        assert(0 <= probs.likes[k],
-            'bad prob: probs.likes[' + k + '] = ' + probs.likes[k]);
-      }
+    var pmax = 0;
+    for (var k = 0; k < K; ++k) {
+      if (likes[k] > pmax) pmax = likes[k];
     }
+    var invPmax = pmax > 0 ? 1 / pmax : 1;
 
-    var ypos = probs.likes.map(function(p){
-          return Math.log(p + keyThresh);
-          //return Math.pow(p, 1/temperature);
-        });
-    var ymin = Math.log(keyThresh);
-    var ymax = Math.max.apply(Math, ypos); // TODO use soft max
-    ypos = ypos.map(function(y){ return (y - ymin) / (ymax - ymin); });
-    if (testing) {
-      for (var k = 0; k < K; ++k) {
-        assert(0 <= ypos[k] && ypos[k] <= 1,
-            'bad y position: ypos[' + k + '] = ' + ypos[k]);
-      }
+    var keys = new Array(K);
+    var ypos = new Float64Array(K);
+    var radii = new Float64Array(K);
+    for (var k = 0; k < K; ++k) {
+      keys[k] = k;
+      var u = likes[k] * invPmax;
+      ypos[k] = u > 0 ? Math.max(1e-12, Math.pow(u, heightExp)) : 1e-12;
+      radii[k] = u > 0 ? Math.pow(u, widthExp) : 0;
     }
-
-    var radii = ypos.map(function(y){ return 1 - Math.pow(1 - y, 3); });
 
     // Pass 1: hard constrain to left
-    var xposLeft = [];
+    var xposLeft = new Float64Array(K);
     var xmaxLeft = 0;
     for (var k = 0; k < K; ++k) {
       var r = radii[k];
       var x = r;
       var y = ypos[k];
 
-      for (var k2 = 0; k2 < k; ++k2) {
-        var r2 = radii[k2];
-        var x2 = xposLeft[k2];
-        var y2 = ypos[k2];
+      if (r >= 1e-4) {
+        for (var k2 = 0; k2 < k; ++k2) {
+          var r2 = radii[k2];
+          if (r2 < 1e-4) continue;
+          var x2 = xposLeft[k2];
+          var y2 = ypos[k2];
 
-        var t = 2 / (y2 / y + y / y2);
-        t *= t;
-        t *= t;
-        t *= t;
-        var padding = (r2 + r) * t;
-        x = Math.max(x, x2 + padding);
+          var t = 2 / (y2 / y + y / y2);
+          t *= t;
+          t *= t;
+          t *= t;
+          var padding = (r2 + r) * t;
+          if (x2 + padding > x) x = x2 + padding;
+        }
+      } else if (k > 0) {
+        x = xposLeft[k - 1];
       }
 
       xposLeft[k] = x;
-      xmaxLeft = Math.max(xmaxLeft, x + r);
+      if (x + r > xmaxLeft) xmaxLeft = x + r;
     }
 
     // Pass 2: hard constrain to right
-    var xposRight = [];
+    var xposRight = new Float64Array(K);
     var xmaxRight = 0;
     for (var k = K-1; k >= 0; --k) {
       var r = radii[k];
       var x = r;
       var y = ypos[k];
 
-      for (var k2 = K-1; k2 > k; --k2) {
-        var r2 = radii[k2];
-        var x2 = xposRight[k2];
-        var y2 = ypos[k2];
+      if (r >= 1e-4) {
+        for (var k2 = K-1; k2 > k; --k2) {
+          var r2 = radii[k2];
+          if (r2 < 1e-4) continue;
+          var x2 = xposRight[k2];
+          var y2 = ypos[k2];
 
-        var t = 2 / (y2 / y + y / y2);
-        t *= t;
-        t *= t;
-        t *= t;
-        var padding = (r2 + r) * t;
-        x = Math.max(x, x2 + padding);
+          var t = 2 / (y2 / y + y / y2);
+          t *= t;
+          t *= t;
+          t *= t;
+          var padding = (r2 + r) * t;
+          if (x2 + padding > x) x = x2 + padding;
+        }
+      } else if (k < K - 1) {
+        x = xposRight[k + 1];
       }
 
       xposRight[k] = x;
-      xmaxRight = Math.max(xmaxRight, x + r);
+      if (x + r > xmaxRight) xmaxRight = x + r;
     }
 
     // Fuse passes 1 & 2
@@ -1391,33 +1390,7 @@ Keyboard.styles['piano'] = {
       var Wx = W * xpos[k];
       var Hy = H * ypos[k];
       var Wr = W * radii[k];
-
-      // Version 1. box w/outline
-      //context.fillRect(Wx - Wr, 0, Wr + Wr, Hy);
-      //context.strokeRect(Wx - Wr, 0, Wr + Wr, Hy);
-
-      // Version 2. curved region
-      //context.fillRect(Wx - Wr, 0 - Wr, Wr + Wr, Hy);
-
-      //context.beginPath();
-      //context.moveTo(Wx - Wr, Hy - Wr - 2);
-      //context.lineTo(Wx - Wr, Hy - Wr);
-      //context.bezierCurveTo(
-      //    Wx - Wr, Hy + Wr/3,
-      //    Wx + Wr, Hy + Wr/3,
-      //    Wx + Wr, Hy - Wr);
-      //context.lineTo(Wx + Wr, Hy - Wr - 2);
-      //context.fill();
-
-      //context.beginPath();
-      //context.moveTo(Wx - Wr, 0);
-      //context.lineTo(Wx - Wr, Hy - Wr);
-      //context.bezierCurveTo(
-      //    Wx - Wr, Hy + Wr/3,
-      //    Wx + Wr, Hy + Wr/3,
-      //    Wx + Wr, Hy - Wr);
-      //context.lineTo(Wx + Wr, 0);
-      //context.stroke();
+      if (Wr < 0.35 || Hy < 1) continue;
 
       // Piano key with rounded bottom corners
       var corner = Math.max(0, Math.min(Wr * R, Hy, Wr));
@@ -1518,15 +1491,14 @@ Keyboard.styles['wedges'] = {
 
   /** @this {Keyboard} */
   updateGeometry: function () {
-    var keyThresh = config.keyboard['wedges'].keyThresh;
-    var temperature = config.keyboard['wedges'].temperature;
-
-    var X = this.harmony.length;
-    var Y = Math.floor(
-        2 + Math.sqrt(window.innerHeight + window.innerWidth));
+    var cfg = config.keyboard['wedges'];
+    var temperature = cfg.temperature;
+    var heightExp = cfg.heightExp;
 
     var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
-    var probs = MassVector.boltzmann(energy);
+    var probs = MassVector.boltzmann(energy, 1, this._boltzmannBuf);
+    var likes = probs.likes;
+    var K = likes.length;
 
     if (this.pitches === undefined) {
       var pitches = this.harmony.points.map(function(q){
@@ -1540,32 +1512,26 @@ Keyboard.styles['wedges'] = {
     }
     var pitches = this.pitches;
 
-    var keys = probs.truncate(keyThresh);
-    var K = keys.length;
-    if (testing) {
-      assert(probs.likes.length === keys.length, 'probs,keys length mismatch');
-      for (var k = 0; k < K; ++k) {
-        assert(0 <= probs.likes[k],
-            'bad prob: probs.likes[' + k + '] = ' + probs.likes[k]);
-      }
-    }
-
-    var ypos = probs.likes.map(function(p){
-          return Math.log(p + keyThresh);
-        });
-    var ymin = Math.log(keyThresh);
-    var ymax = Math.max.apply(Math, ypos);
-    ypos = ypos.map(function(y){ return (y - ymin) / (ymax - ymin) + 1e-20; });
-    if (testing) {
-      for (var k = 0; k < K; ++k) {
-        assert(0 <= ypos[k] && ypos[k] <= 1,
-            'bad y position: ypos[' + k + '] = ' + ypos[k]);
-      }
-    }
-
-    var makeRoomForText = 1 - config.keyboard['wedges'].textHeight / innerHeight;
+    var pmax = 0;
     for (var k = 0; k < K; ++k) {
-      ypos[k] *= makeRoomForText;
+      if (likes[k] > pmax) pmax = likes[k];
+    }
+    var invPmax = pmax > 0 ? 1 / pmax : 1;
+    var makeRoomForText = 1 - cfg.textHeight / innerHeight;
+
+    var keys = new Array(K);
+    var ypos = new Float64Array(K);
+    var xtop = new Float64Array(K);
+    var radii = new Float64Array(K);
+    var width = 0;
+    for (var k = 0; k < K; ++k) {
+      keys[k] = k;
+      var u = likes[k] * invPmax;
+      ypos[k] = Math.max(1e-12, Math.pow(u, heightExp)) * makeRoomForText;
+      xtop[k] = pitches[k];
+      var rad = Math.pow(likes[k], 1 / temperature);
+      radii[k] = rad;
+      width += rad;
     }
 
     var depthSorted = [];
@@ -1574,24 +1540,13 @@ Keyboard.styles['wedges'] = {
     }
     depthSorted.sort(function(k1,k2){ return ypos[k1] - ypos[k2]; });
 
-    var xtop = keys.map(function(f){ return pitches[f]; });
-    if (testing) {
-      for (var k = 0; k < K; ++k) {
-        assert(0 <= xtop[k] && xtop[k] <= 1,
-            'bad y position: xtop[' + k + '] = ' + xtop[k]);
-      }
+    var invWidth = width > 0 ? 0.5 / width : 0;
+    for (var k = 0; k < K; ++k) {
+      radii[k] *= invWidth;
     }
 
-    var radii = [];
-    var width = 0;
-    for (var k = 0; k < K; ++k) {
-      width += radii[k] = Math.pow(probs.likes[k], 1 / temperature);
-    }
-    for (var k = 0; k < K; ++k) {
-      radii[k] *= 0.5 / width;
-    }
-
-    var xbot = [radii[0]];
+    var xbot = new Float64Array(K);
+    xbot[0] = radii[0];
     for (var k = 1; k < K; ++k) {
       xbot[k] = xbot[k-1] + radii[k-1] + radii[k];
     }
@@ -1659,6 +1614,7 @@ Keyboard.styles['wedges'] = {
       var Wxt = W * xtop[k];
       var Wxb = W * xbot[k];
       var Wr = W * radii[k];
+      if (Wr < 0.25 || Hy < 1) continue;
 
       // Version 1: triangles
       context.beginPath();
@@ -1787,26 +1743,26 @@ Keyboard.styles['spiral'] = {
 
   /** @this {Keyboard} */
   updateGeometry: function () {
-    var keyThresh = config.keyboard['spiral'].keyThresh;
+    var sizeExp = config.keyboard['spiral'].sizeExp;
     this._ensureSpiralCoords();
 
     var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
-    var probs = MassVector.boltzmann(energy);
+    var probs = MassVector.boltzmann(energy, 1, this._boltzmannBuf);
+    var likes = probs.likes;
+    var K = likes.length;
 
-    var keys = probs.truncate(keyThresh);
-    var K = keys.length;
-
-    var ymin = Math.log(keyThresh);
-    var scores = new Float64Array(K);
-    var ymax = ymin + 1e-12;
+    var pmax = 0;
     for (var k = 0; k < K; ++k) {
-      var s = Math.log(probs.likes[k] + keyThresh);
-      scores[k] = s;
-      if (s > ymax) ymax = s;
+      if (likes[k] > pmax) pmax = likes[k];
     }
-    var invSpan = 1 / (ymax - ymin);
+    var invPmax = pmax > 0 ? 1 / pmax : 1;
+
+    var keys = new Array(K);
+    var scores = new Float64Array(K);
     for (var k = 0; k < K; ++k) {
-      scores[k] = (scores[k] - ymin) * invSpan;
+      keys[k] = k;
+      var u = likes[k] * invPmax;
+      scores[k] = u > 0 ? Math.pow(u, sizeExp) : 0;
     }
 
     var W = window.innerWidth;
@@ -1826,12 +1782,11 @@ Keyboard.styles['spiral'] = {
     var pr = new Float64Array(K);
 
     for (var k = 0; k < K; ++k) {
-      var idx = keys[k];
-      var r = rMin + radNorm[idx] * rRange;
-      var a = theta[idx];
+      var r = rMin + radNorm[k] * rRange;
+      var a = theta[k];
       px[k] = cx + r * Math.cos(a);
       py[k] = cy + r * Math.sin(a);
-      pr[k] = rMax * (0.015 + 0.088 * Math.pow(scores[k], 1.25));
+      pr[k] = rMax * 0.098 * scores[k];
     }
 
     // Draw smallest/dimmest first, largest/most-consonant on top
