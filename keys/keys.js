@@ -50,6 +50,9 @@ var config = {
       cornerRadius: 1/3,
       textHeight: 28
     },
+    spiral: {
+      keyThresh: 1e-4
+    },
     defaultStyle: 'piano'
   }
 };
@@ -1729,6 +1732,296 @@ Keyboard.styles['wedges'] = {
       var a0 = (x0 - xt) / y0;
       var a1 = (x1 - xt) / y1;
       if ((a0 - a) * (a - a1) > 0) {
+        indices.push(keys[k]);
+      }
+    }
+
+    if (indices.length > 0) {
+      this.onswipe(indices);
+    }
+  }
+};
+
+//----------------------------------------------------------------------------
+// Visualization: spiral (log-pitch polar spiral; octaves align along rays)
+
+Keyboard.styles['spiral'] = {
+
+  /** @this {Keyboard} */
+  _ensureSpiralCoords: function () {
+    if (this._spiralTheta !== undefined && this._spiralTheta.length === this.harmony.length) {
+      return;
+    }
+    var points = this.harmony.points;
+    var N = points.length;
+    var uMin = Math.log2(points[0].toNumber());
+    var uMax = Math.log2(points[N - 1].toNumber());
+    var uSpan = Math.max(Math.abs(uMin), Math.abs(uMax), 1e-6);
+    var tanhScale = Math.tanh(uSpan / 3.4);
+
+    var theta = this._spiralTheta = new Float64Array(N);
+    var radNorm = this._spiralRadNorm = new Float64Array(N);
+    for (var i = 0; i < N; ++i) {
+      var u = Math.log2(points[i].toNumber());
+      var frac = ((u % 1) + 1) % 1; // pitch class in [0, 1)
+      theta[i] = -Math.PI * 0.5 + 2 * Math.PI * frac; // 12 o'clock = 1/1
+      radNorm[i] = 0.5 + 0.5 * Math.tanh(u / 3.4) / tanhScale;
+    }
+    this._spiralUMin = uMin;
+    this._spiralUMax = uMax;
+    this._spiralTanhScale = tanhScale;
+  },
+
+  /** @this {Keyboard} */
+  updateGeometry: function () {
+    var keyThresh = config.keyboard['spiral'].keyThresh;
+    this._ensureSpiralCoords();
+
+    var energy = this.harmony.getEnergy(this.harmony.prior, this._energyBuf);
+    var probs = MassVector.boltzmann(energy);
+
+    var keys = probs.truncate(keyThresh);
+    var K = keys.length;
+
+    var ymin = Math.log(keyThresh);
+    var scores = new Float64Array(K);
+    var ymax = ymin + 1e-12;
+    for (var k = 0; k < K; ++k) {
+      var s = Math.log(probs.likes[k] + keyThresh);
+      scores[k] = s;
+      if (s > ymax) ymax = s;
+    }
+    var invSpan = 1 / (ymax - ymin);
+    for (var k = 0; k < K; ++k) {
+      scores[k] = (scores[k] - ymin) * invSpan;
+    }
+
+    var W = window.innerWidth;
+    var H = window.innerHeight;
+    var availW = Math.max(120, W - 16);
+    var availH = Math.max(120, H - 52);
+    var cx = W * 0.5;
+    var cy = (H - 36) * 0.5;
+    var rMax = 0.48 * Math.min(availW, availH);
+    var rMin = 0.13 * rMax;
+    var rRange = rMax - rMin;
+
+    var theta = this._spiralTheta;
+    var radNorm = this._spiralRadNorm;
+    var px = new Float64Array(K);
+    var py = new Float64Array(K);
+    var pr = new Float64Array(K);
+
+    for (var k = 0; k < K; ++k) {
+      var idx = keys[k];
+      var r = rMin + radNorm[idx] * rRange;
+      var a = theta[idx];
+      px[k] = cx + r * Math.cos(a);
+      py[k] = cy + r * Math.sin(a);
+      pr[k] = rMax * (0.015 + 0.088 * Math.pow(scores[k], 1.25));
+    }
+
+    // Draw smallest/dimmest first, largest/most-consonant on top
+    var depthSorted = [];
+    for (var k = 0; k < K; ++k) {
+      depthSorted[k] = k;
+    }
+    depthSorted.sort(function (k1, k2) { return scores[k1] - scores[k2]; });
+
+    this.keys = keys;
+    this.depthSorted = depthSorted;
+    this.spiralCx = cx;
+    this.spiralCy = cy;
+    this.spiralRMin = rMin;
+    this.spiralRMax = rMax;
+    this.spiralPx = px;
+    this.spiralPy = py;
+    this.spiralPr = pr;
+
+    var colorParam = this.harmony.prior.likes;
+    var colorScale = 1 / Math.max.apply(Math, colorParam);
+    var activeParam = this.harmony.dmass.likes;
+    var color = this.color = [];
+    var active = this.active = [];
+    for (var k = 0; k < K; ++k) {
+      var i = keys[k];
+      color[k] = Math.sqrt(colorScale * colorParam[i]);
+      active[k] = 1 - Math.exp(-activeParam[i]);
+    }
+  },
+
+  /** @this {Keyboard} */
+  draw: function () {
+    var keys = this.keys;
+    var depthSorted = this.depthSorted;
+    var px = this.spiralPx;
+    var py = this.spiralPy;
+    var pr = this.spiralPr;
+    var color = this.color;
+    var active = this.active;
+    var points = this.harmony.points;
+    var context = this.context;
+
+    var K = keys.length;
+    var W = window.innerWidth;
+    var H = window.innerHeight;
+    var cx = this.spiralCx;
+    var cy = this.spiralCy;
+    var rMin = this.spiralRMin;
+    var rMax = this.spiralRMax;
+    var rRange = rMax - rMin;
+
+    context.clearRect(0, 0, W, H);
+
+    // Subtle background spiral guide & 1/1 octave ray
+    context.save();
+    context.strokeStyle = 'rgba(255,255,255,0.09)';
+    context.lineWidth = 1;
+    context.beginPath();
+    var steps = 240;
+    var uMin = this._spiralUMin;
+    var uMax = this._spiralUMax;
+    var tanhScale = this._spiralTanhScale;
+    for (var s = 0; s <= steps; ++s) {
+      var u = uMin + (uMax - uMin) * (s / steps);
+      var t = 0.5 + 0.5 * Math.tanh(u / 3.4) / tanhScale;
+      var r = rMin + t * rRange;
+      var a = -Math.PI * 0.5 + 2 * Math.PI * u;
+      var gx = cx + r * Math.cos(a);
+      var gy = cy + r * Math.sin(a);
+      if (s === 0) context.moveTo(gx, gy);
+      else context.lineTo(gx, gy);
+    }
+    context.stroke();
+
+    // 1/1 octave vertical ray (12 o'clock)
+    context.strokeStyle = 'rgba(255,255,255,0.14)';
+    context.beginPath();
+    context.moveTo(cx, cy - rMin);
+    context.lineTo(cx, cy - rMax);
+    context.stroke();
+    context.restore();
+
+    var fracBars = this.fracBars;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+
+    for (var d = 0; d < K; ++d) {
+      var k = depthSorted[d];
+      var idx = keys[k];
+      var x = px[k];
+      var y = py[k];
+      var rad = pr[k];
+      if (rad < 1.5) continue;
+
+      var rCol = Math.round(255 * Math.min(1, color[k] + active[k]));
+      var gCol = Math.round(255 * Math.max(0, color[k] - active[k]));
+      context.fillStyle = 'rgb(' + rCol + ',' + gCol + ',' + gCol + ')';
+      context.strokeStyle = this.harmony.isPinned(idx)
+        ? '#ff5252'
+        : 'rgba(0,0,0,0.45)';
+      context.lineWidth = this.harmony.isPinned(idx) ? 2.5 : 1;
+
+      context.beginPath();
+      context.arc(x, y, rad, 0, 2 * Math.PI);
+      context.fill();
+      context.stroke();
+
+      if (this.harmony.isPinned(idx)) {
+        this.drawPinMarker(context, x, y - rad + 2, Math.min(4.5, Math.max(3, rad * 0.2)));
+      }
+
+      if (rad < 10.5) continue;
+      var fontSize = Math.round(Math.max(8, Math.min(13, rad * 0.46)));
+      context.font = fontSize + 'px Helvetica';
+      context.fillStyle = 'rgb(0,0,0)';
+      var point = points[idx];
+      var bar = fracBars[(point.numer > 9) + (point.denom > 9)];
+      var dy = fontSize * 0.56;
+      context.fillText(point.numer, x, y - dy);
+      context.fillText(bar, x, y);
+      context.fillText(point.denom, x, y + dy);
+    }
+
+    context.textBaseline = 'alphabetic';
+  },
+
+  /** @this {Keyboard} */
+  hitTest: function (x01, y01) {
+    var keys = this.keys;
+    var depthSorted = this.depthSorted;
+    var px = this.spiralPx;
+    var py = this.spiralPy;
+    var pr = this.spiralPr;
+
+    var mx = x01 * window.innerWidth;
+    var my = y01 * window.innerHeight;
+
+    // Pass 1: exact circle hit (front-to-back)
+    for (var d = depthSorted.length - 1; d >= 0; --d) {
+      var k = depthSorted[d];
+      var dx = mx - px[k];
+      var dy = my - py[k];
+      var r = pr[k];
+      if (dx * dx + dy * dy <= r * r) {
+        return keys[k];
+      }
+    }
+    // Pass 2: forgiving touch target (12px min) for smaller keys
+    for (var d = depthSorted.length - 1; d >= 0; --d) {
+      var k = depthSorted[d];
+      var dx = mx - px[k];
+      var dy = my - py[k];
+      var r = Math.max(pr[k], 12);
+      if (dx * dx + dy * dy <= r * r) {
+        return keys[k];
+      }
+    }
+    return -1;
+  },
+
+  /** @this {Keyboard} */
+  updateSwipe: function () {
+    var x0 = this.swipeX0;
+    var y0 = this.swipeY0;
+    var x1 = this.swipeX1;
+    var y1 = this.swipeY1;
+    this.swipeX0 = x1;
+    this.swipeY0 = y1;
+
+    if (x0 === x1 && y0 === y1) return;
+
+    var W = window.innerWidth;
+    var H = window.innerHeight;
+    var ax = x0 * W, ay = y0 * H;
+    var bx = x1 * W, by = y1 * H;
+    var segX = bx - ax, segY = by - ay;
+    var segLen2 = segX * segX + segY * segY;
+    if (segLen2 < 1e-6) return;
+
+    var keys = this.keys;
+    var px = this.spiralPx;
+    var py = this.spiralPy;
+    var pr = this.spiralPr;
+
+    var indices = [];
+    for (var k = 0, K = keys.length; k < K; ++k) {
+      var r = pr[k];
+      if (r < 4) continue;
+      var cx = px[k], cy = py[k];
+      var r2 = r * r;
+
+      // Skip if the swipe started already inside this key
+      var d0x = ax - cx, d0y = ay - cy;
+      if (d0x * d0x + d0y * d0y <= r2) continue;
+
+      // Closest point on segment [a, b] to circle center
+      var t = ((cx - ax) * segX + (cy - ay) * segY) / segLen2;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      var qx = ax + t * segX - cx;
+      var qy = ay + t * segY - cy;
+      if (qx * qx + qy * qy <= r2) {
         indices.push(keys[k]);
       }
     }
