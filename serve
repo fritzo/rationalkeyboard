@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PORT="${1:-${PORT:-8000}}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+echo "Serving The Rational Keyboard at http://localhost:${PORT}/"
+echo "Unit tests:                      http://localhost:${PORT}/#test"
+exec python3 -m http.server "${PORT}" --bind 127.0.0.1 --directory "${SCRIPT_DIR}/keys"

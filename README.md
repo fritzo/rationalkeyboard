@@ -23,3 +23,15 @@ or just grab the [audio encoder](http://github.com/fritzo/wavencoderjs) for your
 Audio seems to work best in recent Firefox and Chrome releases,
 but HTML5 audio is still a young technology.
 Sometimes pausing helps to unglitch audio.
+
+## Running locally
+
+Browsers restrict Workers and AudioWorklets on `file://` URLs, so serve `keys/`
+over `localhost`:
+
+```sh
+./serve        # opens on http://localhost:8000 (or: ./serve 8080)
+```
+
+Open `http://localhost:8000/` to play, or `http://localhost:8000/#test` to run
+the in-browser unit tests.
