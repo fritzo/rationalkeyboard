@@ -288,14 +288,18 @@ Synthesizer.prototype = {
 
     for (var ch = 0; ch < 2; ++ch) {
       var data = impulse.getChannelData(ch);
-      // Warm diffuse hall tail with progressive high-frequency damping
+      // Warm diffuse hall tail with progressive high-frequency damping.
+      // Normalize by unfiltered white*env RMS (Var(U[-1,1]) = 1/3) so passband
+      // gain stays <= 1.0 across all sample rates (44.1/48/96 kHz).
       var lp = 0;
+      var envEnergy = 0;
       for (var i = preDelay; i < length; ++i) {
         var t = (i - preDelay) / sr;
         var env = Math.exp(-t * 3.0);
         if (i - preDelay < fadeIn) {
           env *= (i - preDelay) / fadeIn;
         }
+        envEnergy += env * env;
         // Darken cutoff from ~2200 Hz down to ~500 Hz over the decay tail
         var cutoffHz = 500 + 1700 * Math.exp(-t * 2.5);
         var alpha = 1 - Math.exp(-2 * Math.PI * cutoffHz / sr);
@@ -303,17 +307,26 @@ Synthesizer.prototype = {
         lp += alpha * (white - lp);
         data[i] = lp * env;
       }
-      // Normalize impulse energy so wet gain stays predictable across sample rates
-      var energy = 0;
-      for (var i = 0; i < length; ++i) {
-        energy += data[i] * data[i];
-      }
-      var norm = energy > 0 ? 1 / Math.sqrt(energy) : 1;
-      for (var i = 0; i < length; ++i) {
+      var norm = envEnergy > 0 ? 1 / Math.sqrt(envEnergy / 3) : 1;
+      for (var i = preDelay; i < length; ++i) {
         data[i] *= norm;
       }
     }
     return impulse;
+  },
+
+  _createSoftLimiter: function (ctx) {
+    var shaper = ctx.createWaveShaper();
+    var samples = 2048;
+    var curve = new Float32Array(samples);
+    for (var i = 0; i < samples; ++i) {
+      var x = (i * 2) / (samples - 1) - 1; // [-1, 1]
+      // Smooth tanh limiter mapped to input range [-2, 2] -> strictly inside [-0.78, 0.78]
+      curve[i] = 0.78 * Math.tanh(2.0 * x);
+    }
+    shaper.curve = curve;
+    shaper.oversample = '2x';
+    return shaper;
   },
 
   _ensureAudio: function () {
@@ -344,21 +357,32 @@ Synthesizer.prototype = {
           outputChannelCount: [2]
         });
 
-        // Blend dry signal with a warm procedural stereo hall reverb
+        // Route dry + wet reverb through a shared master soft-limiter so rapid
+        // multi-key hits and swipes can never digitally clip ctx.destination.
+        var masterBus = ctx.createGain();
+        masterBus.gain.value = 0.5; // maps [-2, 2] bus range into [-1, 1] shaper domain
+        if (ctx.createWaveShaper) {
+          var limiter = synth._createSoftLimiter(ctx);
+          masterBus.connect(limiter);
+          limiter.connect(ctx.destination);
+        } else {
+          masterBus.connect(ctx.destination);
+        }
+
         var dryGain = ctx.createGain();
-        dryGain.gain.value = 0.72;
+        dryGain.gain.value = 0.68;
         node.connect(dryGain);
-        dryGain.connect(ctx.destination);
+        dryGain.connect(masterBus);
 
         if (ctx.createConvolver) {
           var convolver = ctx.createConvolver();
           convolver.normalize = false;
-          convolver.buffer = synth._createReverbImpulse(ctx, 2.4);
+          convolver.buffer = synth._createReverbImpulse(ctx, 2.2);
           var wetGain = ctx.createGain();
-          wetGain.gain.value = 0.58;
+          wetGain.gain.value = 0.45;
           node.connect(convolver);
           convolver.connect(wetGain);
-          wetGain.connect(ctx.destination);
+          wetGain.connect(masterBus);
         }
 
         node.port.postMessage({

@@ -153,9 +153,8 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
       cutoff = scratch[F - this.maxVoices - 1];
     }
 
-    // 1.5x compensates for replacing 2x-overlapping 2012 windows with a single
-    // continuous stream, keeping rich body and warm soft-clipping presence.
-    const gain = this.sustainGain * 1.5;
+    // 1.15x balances continuous sustain level against onsets with ample headroom.
+    const gain = this.sustainGain * 1.15;
     const weight = this.weight;
     const target = this.targetSustain;
     for (let i = 0; i < F; ++i) {
@@ -166,7 +165,8 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
 
   _triggerOnset(index, volume) {
     if (index < 0 || index >= this.F) return;
-    this.onsetEnergy[index] += volume * this.onsetGain * this.weight[index];
+    const next = this.onsetEnergy[index] + volume * this.onsetGain * this.weight[index];
+    this.onsetEnergy[index] = next > 4.0 ? 4.0 : next;
   }
 
   process(_inputs, outputs) {
@@ -287,25 +287,25 @@ class RationalSynthProcessor extends AudioWorkletProcessor {
       mg += (tmg - mg) * mAlpha;
 
       // Soft-clip sustain and onset separately (as in the original architecture)
-      // then gently limit the combined bus.
+      // then gently limit the combined bus with generous headroom.
       const sl = susL[t];
       const ol = onsL[t];
-      const mixL = sl * 0.5 / Math.sqrt(1 + sl * sl)
-                 + ol * 0.5 / Math.sqrt(1 + ol * ol);
+      const mixL = sl * 0.42 / Math.sqrt(1 + sl * sl)
+                 + ol * 0.42 / Math.sqrt(1 + ol * ol);
       const hpL = mixL - prevInL + dcAlpha * prevOutL;
       prevInL = mixL;
       prevOutL = hpL;
-      chL[t] = mg * (hpL * 0.85 / Math.sqrt(1 + 0.5 * hpL * hpL));
+      chL[t] = mg * (hpL * 0.85 / Math.sqrt(1 + hpL * hpL));
 
       if (chR) {
         const sr = susR[t];
         const or = onsR[t];
-        const mixR = sr * 0.5 / Math.sqrt(1 + sr * sr)
-                   + or * 0.5 / Math.sqrt(1 + or * or);
+        const mixR = sr * 0.42 / Math.sqrt(1 + sr * sr)
+                   + or * 0.42 / Math.sqrt(1 + or * or);
         const hpR = mixR - prevInR + dcAlpha * prevOutR;
         prevInR = mixR;
         prevOutR = hpR;
-        chR[t] = mg * (hpR * 0.85 / Math.sqrt(1 + 0.5 * hpR * hpR));
+        chR[t] = mg * (hpR * 0.85 / Math.sqrt(1 + hpR * hpR));
       }
     }
 
