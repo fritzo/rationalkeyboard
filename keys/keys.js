@@ -459,6 +459,7 @@ var Keyboard = function (harmony, synthesizer) {
 
   this.canvas = document.getElementById('canvas');
   this.context = this.canvas.getContext('2d');
+  this._pointers = new Map();
 
   this.running = false;
 };
@@ -486,59 +487,49 @@ Keyboard.prototype = {
     window.addEventListener('resize', this._onResize);
 
     var canvas = this.canvas;
-    if (this.updateSwipe === null) {
+    this._pointers.clear();
 
-      this._onClick = function (e) {
+    this._onPointerDown = function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault(); // avoid selecting buttons or scrolling
+      var x = e.clientX / window.innerWidth;
+      var y = e.clientY / window.innerHeight;
+      if (keyboard.updateSwipe === null) {
+        keyboard.click(x, y);
+      } else {
+        if (canvas.setPointerCapture) {
+          try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+        keyboard._pointers.set(e.pointerId, {
+          x0: x, y0: y, x1: x, y1: y, swiped: false
+        });
+      }
+    };
+    this._onPointerMove = function (e) {
+      var p = keyboard._pointers.get(e.pointerId);
+      if (!p) return;
+      p.x1 = e.clientX / window.innerWidth;
+      p.y1 = e.clientY / window.innerHeight;
+    };
+    this._onPointerUp = function (e) {
+      var p = keyboard._pointers.get(e.pointerId);
+      if (!p) return;
+      keyboard._pointers.delete(e.pointerId);
+      if (!p.swiped) {
         keyboard.click(
-            e.pageX / window.innerWidth,
-            e.pageY / window.innerHeight);
-      };
-      canvas.addEventListener('click', this._onClick);
+            e.clientX / window.innerWidth,
+            e.clientY / window.innerHeight);
+      }
+      e.preventDefault();
+    };
+    this._onPointerCancel = function (e) {
+      keyboard._pointers.delete(e.pointerId);
+    };
 
-    } else {
-
-      this._onMouseMove = function (e) {
-        keyboard.swipeX1 = e.pageX / innerWidth;
-        keyboard.swipeY1 = e.pageY / innerHeight;
-      };
-      this._onMouseDown = function (e) {
-        keyboard._swiped = false;
-        keyboard.swipeX0 = keyboard.swipeX1 = e.pageX / innerWidth;
-        keyboard.swipeY0 = keyboard.swipeY1 = e.pageY / innerHeight;
-        canvas.removeEventListener('mousemove', keyboard._onMouseMove);
-        canvas.addEventListener('mousemove', keyboard._onMouseMove);
-        e.preventDefault(); // avoid selecting buttons
-      };
-      this._onMouseOver = function (e) {
-        if (e.buttons || e.which) {
-          keyboard._swiped = false;
-          keyboard.swipeX0 = keyboard.swipeX1 = e.pageX / innerWidth;
-          keyboard.swipeY0 = keyboard.swipeY1 = e.pageY / innerHeight;
-          canvas.removeEventListener('mousemove', keyboard._onMouseMove);
-          canvas.addEventListener('mousemove', keyboard._onMouseMove);
-        }
-        e.preventDefault(); // avoid selecting buttons
-      };
-      this._onMouseUp = function (e) {
-        canvas.removeEventListener('mousemove', keyboard._onMouseMove);
-        if (!keyboard._swiped) {
-          keyboard.click(
-              e.pageX / innerWidth,
-              e.pageY / innerHeight);
-        }
-        keyboard._swiped = true;
-        e.preventDefault(); // avoid selecting buttons
-      };
-      this._onMouseOut = function (e) {
-        canvas.removeEventListener('mousemove', keyboard._onMouseMove);
-        e.preventDefault(); // avoid selecting buttons
-      };
-
-      canvas.addEventListener('mousedown', this._onMouseDown);
-      canvas.addEventListener('mouseover', this._onMouseOver);
-      canvas.addEventListener('mouseup', this._onMouseUp);
-      canvas.addEventListener('mouseout', this._onMouseOut);
-    }
+    canvas.addEventListener('pointerdown', this._onPointerDown);
+    canvas.addEventListener('pointermove', this._onPointerMove);
+    canvas.addEventListener('pointerup', this._onPointerUp);
+    canvas.addEventListener('pointercancel', this._onPointerCancel);
   },
 
   stop: function () {
@@ -555,27 +546,37 @@ Keyboard.prototype = {
     }
 
     var canvas = this.canvas;
-    if (this._onClick) {
-      canvas.removeEventListener('click', this._onClick);
-      this._onClick = null;
+    if (this._onPointerDown) {
+      canvas.removeEventListener('pointerdown', this._onPointerDown);
+      canvas.removeEventListener('pointermove', this._onPointerMove);
+      canvas.removeEventListener('pointerup', this._onPointerUp);
+      canvas.removeEventListener('pointercancel', this._onPointerCancel);
+      this._onPointerDown = null;
+      this._onPointerMove = null;
+      this._onPointerUp = null;
+      this._onPointerCancel = null;
     }
-    if (this._onMouseDown) {
-      canvas.removeEventListener('mousedown', this._onMouseDown);
-      canvas.removeEventListener('mousemove', this._onMouseMove);
-      canvas.removeEventListener('mouseover', this._onMouseOver);
-      canvas.removeEventListener('mouseup', this._onMouseUp);
-      canvas.removeEventListener('mouseout', this._onMouseOut);
-      this._onMouseDown = null;
-      this._onMouseMove = null;
-      this._onMouseOver = null;
-      this._onMouseUp = null;
-      this._onMouseOut = null;
-    }
+    this._pointers.clear();
   },
 
   update: function () {
     if (this.updateSwipe !== null) {
-      this.updateSwipe();
+      if (this._pointers.size > 0) {
+        var keyboard = this;
+        this._pointers.forEach(function (p) {
+          keyboard.swipeX0 = p.x0;
+          keyboard.swipeY0 = p.y0;
+          keyboard.swipeX1 = p.x1;
+          keyboard.swipeY1 = p.y1;
+          keyboard._swiped = p.swiped;
+          keyboard.updateSwipe();
+          p.x0 = keyboard.swipeX0;
+          p.y0 = keyboard.swipeY0;
+          p.swiped = keyboard._swiped;
+        });
+      } else if (this.swipeX0 !== undefined) {
+        this.updateSwipe();
+      }
     }
     this.updateGeometry();
     this.draw();
@@ -1170,25 +1171,21 @@ Keyboard.styles['piano'] = {
       //context.lineTo(Wx + Wr, 0);
       //context.stroke();
 
-      // Version 3. piano keys
-      context.fillRect(Wx - Wr, 0, Wr + Wr, Hy - Wr * R);
-
+      // Piano key with rounded bottom corners
+      var corner = Math.max(0, Math.min(Wr * R, Hy, Wr));
       context.beginPath();
-      context.moveTo(Wx - Wr, Hy - Wr * R - 2);
-      context.lineTo(Wx - Wr, Hy - Wr * R);
-      context.quadraticCurveTo(Wx - Wr, Hy, Wx - Wr * (1-R), Hy);
-      context.lineTo(Wx + Wr * (1-R), Hy);
-      context.quadraticCurveTo(Wx + Wr, Hy, Wx + Wr, Hy - Wr * R);
-      context.lineTo(Wx + Wr, Hy - Wr * R - 2);
+      if (context.roundRect) {
+        context.roundRect(Wx - Wr, 0, Wr + Wr, Hy, [0, 0, corner, corner]);
+      } else {
+        context.moveTo(Wx - Wr, 0);
+        context.lineTo(Wx - Wr, Hy - corner);
+        context.quadraticCurveTo(Wx - Wr, Hy, Wx - Wr + corner, Hy);
+        context.lineTo(Wx + Wr - corner, Hy);
+        context.quadraticCurveTo(Wx + Wr, Hy, Wx + Wr, Hy - corner);
+        context.lineTo(Wx + Wr, 0);
+        context.closePath();
+      }
       context.fill();
-
-      context.beginPath();
-      context.moveTo(Wx - Wr, 0);
-      context.lineTo(Wx - Wr, Hy - Wr * R);
-      context.quadraticCurveTo(Wx - Wr, Hy, Wx - Wr * (1-R), Hy);
-      context.lineTo(Wx + Wr * (1-R), Hy);
-      context.quadraticCurveTo(Wx + Wr, Hy, Wx + Wr, Hy - Wr * R);
-      context.lineTo(Wx + Wr, 0);
       context.stroke();
 
       if (Wr < 6) continue;
@@ -1649,9 +1646,12 @@ document.addEventListener('DOMContentLoaded', function () {
   if (!verifyBrowser()) return;
 
   var canvas = document.getElementById('canvas');
+  var context = canvas.getContext('2d');
   var resizeCanvas = function () {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(window.innerWidth * dpr);
+    canvas.height = Math.round(window.innerHeight * dpr);
+    context.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
