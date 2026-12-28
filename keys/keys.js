@@ -25,6 +25,7 @@ var config = {
     backgroundGain: 0.3,
     holdMassPerSec: 1.4,
     pinMassPerSec: 0.55,
+    defaultMetric: 'euclidean',
     updateHz: 60,
     randomizeRate: 0,
   },
@@ -101,18 +102,9 @@ var Harmony = function (radius) {
 
   this.points = Rational.ball(radius);
   this.length = this.points.length;
-
-  var N = this.length;
-  var energyMatrix = this.energyMatrix = new Float64Array(N * N);
-  for (var i = 0; i < N; ++i) {
-    var rowOffset = i * N;
-    var pi = this.points[i];
-    for (var j = i; j < N; ++j) {
-      var d = Rational.dissonance(pi, this.points[j]);
-      energyMatrix[rowOffset + j] = d;
-      energyMatrix[j * N + i] = d;
-    }
-  }
+  this.energyMatrix = new Float64Array(this.length * this.length);
+  this.metric = null;
+  this.setMetric(config.harmony.defaultMetric);
 
   assert(this.length % 2, 'harmony does not have an odd number of points');
   this.mass = MassVector.degenerate((this.length - 1) / 2, this.length);
@@ -127,6 +119,27 @@ var Harmony = function (radius) {
 };
 
 Harmony.prototype = {
+
+  setMetric: function (metricName) {
+    assert(metricName in Rational.metrics, 'unknown dissonance metric: ' + metricName);
+    if (this.metric === metricName) return;
+    this.metric = metricName;
+
+    var fn = Rational.metrics[metricName];
+    var N = this.length;
+    var points = this.points;
+    var energyMatrix = this.energyMatrix;
+    for (var i = 0; i < N; ++i) {
+      var rowOffset = i * N;
+      var pi = points[i];
+      for (var j = i; j < N; ++j) {
+        var d = fn(pi, points[j]);
+        energyMatrix[rowOffset + j] = d;
+        energyMatrix[j * N + i] = d;
+      }
+    }
+    log('setting dissonance metric = ' + metricName);
+  },
 
   start: function (useOwnLoop) {
     if (this.running) return;
@@ -2052,18 +2065,20 @@ test('main', function(){
 var main = function () {
 
   var styleEl = document.getElementById('style');
+  var metricEl = document.getElementById('metric');
   var pauseButton = document.getElementById('pauseButton');
   var randomizeButton = document.getElementById('randomizeButton');
   var pinButton = document.getElementById('pinButton');
   var pinnedBar = document.getElementById('pinnedBar');
   var style = config.keyboard.defaultStyle;
+  var metric = config.harmony.defaultMetric;
 
   var parseHash = function () {
     return new URLSearchParams(window.location.hash.replace(/^#/, ''));
   };
-  var setHashStyle = function (newStyle) {
+  var setHashParam = function (key, value) {
     var params = parseHash();
-    params.set('style', newStyle);
+    params.set(key, value);
     window.location.hash = params.toString();
   };
 
@@ -2072,6 +2087,10 @@ var main = function () {
     var hashStyle = params.get('style');
     if (hashStyle && hashStyle in Keyboard.styles) {
       style = hashStyle;
+    }
+    var hashMetric = params.get('metric');
+    if (hashMetric && hashMetric in Rational.metrics) {
+      metric = hashMetric;
     }
     if (params.has('random')) {
       var randomizeRate = parseFloat(params.get('random'));
@@ -2083,10 +2102,12 @@ var main = function () {
   }
 
   styleEl.value = style;
-  setHashStyle(style);
+  if (metricEl) metricEl.value = metric;
+  setHashParam('style', style);
   Keyboard.setStyle(style);
 
   var harmony = new Harmony(config.harmony.maxRadius);
+  harmony.setMetric(metric);
   var synthesizer = new Synthesizer(harmony);
   var keyboard = new Keyboard(harmony, synthesizer);
 
@@ -2243,18 +2264,42 @@ var main = function () {
     }
   };
 
+  var applyMetric = function (newMetric) {
+    if (!(newMetric in Rational.metrics)) return;
+    if (metricEl) metricEl.value = newMetric;
+    harmony.setMetric(newMetric);
+    if (!running) {
+      harmony.prior = MassVector.boltzmann(harmony.getEnergy(harmony.mass, harmony._energyBuf));
+      keyboard.updateGeometry();
+      keyboard.draw();
+    }
+  };
+
   window.addEventListener('hashchange', function () {
-    var hashStyle = parseHash().get('style');
+    var params = parseHash();
+    var hashStyle = params.get('style');
     if (hashStyle && hashStyle in Keyboard.styles && styleEl.value !== hashStyle) {
       applyStyle(hashStyle);
+    }
+    var hashMetric = params.get('metric');
+    if (hashMetric && hashMetric in Rational.metrics && harmony.metric !== hashMetric) {
+      applyMetric(hashMetric);
     }
   });
 
   styleEl.addEventListener('change', function () {
     var newStyle = styleEl.value;
-    setHashStyle(newStyle);
+    setHashParam('style', newStyle);
     applyStyle(newStyle);
   });
+
+  if (metricEl) {
+    metricEl.addEventListener('change', function () {
+      var newMetric = metricEl.value;
+      setHashParam('metric', newMetric);
+      applyMetric(newMetric);
+    });
+  }
 
   var unlockAudio = function () {
     synthesizer.unlock();

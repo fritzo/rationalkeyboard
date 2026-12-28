@@ -188,13 +188,92 @@ Rational.distance = function (lhs, rhs) {
 };
 
 /**
+ * Euler's Gradus Suavitatis for a positive integer n: 1 + sum e_i * (p_i - 1).
+ * @param {number}
+ * @returns {number}
+ */
+var gradusSuavitatis = function (n) {
+  var sum = 1;
+  var d = 2;
+  while (d * d <= n) {
+    while (n % d === 0) {
+      sum += d - 1;
+      n /= d;
+    }
+    d += (d === 2 ? 1 : 2);
+  }
+  if (n > 1) {
+    sum += n - 1;
+  }
+  return sum;
+};
+
+/**
+ * Strip all factors of 2 from a positive integer.
+ * @param {number}
+ * @returns {number}
+ */
+var oddPart = function (n) {
+  while ((n & 1) === 0) {
+    n /= 2;
+  }
+  return n;
+};
+
+/**
+ * Dissonance metrics between two Rational pitches (all symmetric in lhs, rhs).
+ */
+Rational.metrics = {
+  euclidean: function (lhs, rhs) {
+    return Rational.div(lhs, rhs).norm();
+  },
+  tenney: function (lhs, rhs) {
+    var q = Rational.div(lhs, rhs);
+    return 2.15 * Math.log2(q.numer * q.denom);
+  },
+  euler: function (lhs, rhs) {
+    var q = Rational.div(lhs, rhs);
+    return 1.15 * gradusSuavitatis(q.numer * q.denom);
+  },
+  octave: function (lhs, rhs) {
+    var q = Rational.div(lhs, rhs);
+    var po = oddPart(q.numer);
+    var qo = oddPart(q.denom);
+    return 2.15 * Math.log2(po * qo) + 0.7 * Math.abs(Math.log2(q.numer / q.denom));
+  }
+};
+
+/**
  * @param {Rational}
  * @param {Rational}
  * @returns {number}
  */
 Rational.dissonance = function (lhs, rhs) {
-  return Rational.div(lhs, rhs).norm();
+  return Rational.metrics.euclidean(lhs, rhs);
 };
+
+test('Rational.metrics', function () {
+  var r1 = new Rational(1, 1);
+  var r54 = new Rational(5, 4);
+  var r74 = new Rational(7, 4);
+  var r98 = new Rational(9, 8);
+  var r21 = new Rational(2, 1);
+
+  for (var name in Rational.metrics) {
+    var fn = Rational.metrics[name];
+    var d12 = fn(r54, r74);
+    var d21 = fn(r74, r54);
+    assert(Math.abs(d12 - d21) < 1e-12, 'metric ' + name + ' is not symmetric');
+    assert(fn(r1, r1) <= fn(r1, r21), 'metric ' + name + ' unison not minimal');
+    assert(fn(r1, r21) < fn(r1, r98), 'metric ' + name + ' octave > major second');
+  }
+  // Under Euler's Gradus Suavitatis, 5-limit 9/8 is more consonant than 7-limit 7/4
+  assert(Rational.metrics.euler(r1, r98) < Rational.metrics.euler(r1, r74),
+      'euler should prefer 9/8 over 7/4');
+  // Under Euclidean norm, 7/4 is more consonant than 9/8
+  assert(Rational.metrics.euclidean(r1, r74) < Rational.metrics.euclidean(r1, r98),
+      'euclidean should prefer 7/4 over 9/8');
+});
 
 /**
  * @param {number}

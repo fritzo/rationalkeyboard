@@ -247,6 +247,12 @@ canvas {
   --><button id='pauseButton' title='pause (Esc)' class='flatFlat'><b>||</b></button><!--
   --><button id='randomizeButton' title='randomize (Space)' class='flatFlat'><b>%</b></button><!--
   --><button id='pinButton' title='pin drones (or right-click / Shift+click keys)' class='flatFlat'><b>&#x25C9;</b></button><!--
+  --><select id='metric' title='set dissonance metric' class='flatFlat'>
+    <option value='euclidean'>euclidean</option>
+    <option value='tenney'>tenney</option>
+    <option value='euler'>euler</option>
+    <option value='octave'>octave</option>
+  </select><!--
   --><select id='style' title='set visual style' class='flatFlat'>
     <option value='wedges'>wedges</option>
     <option value='piano'>piano</option>
@@ -286,8 +292,10 @@ canvas {
     <p>
     Click or swipe keys to play, hold any key to sustain, and right-click
     (or Shift+click, or toggle <b>&#x25C9;</b>) to pin one or more continuous
-    drones. Press <b>Esc</b> to clear drones (or pause) and <b>Space</b> to
-    toggle random drift.
+    drones. Switch dissonance metrics live (<b>euclidean</b>, <b>tenney</b>,
+    <b>euler</b>, or <b>octave</b>) to reshape the harmonic landscape.
+    Press <b>Esc</b> to clear drones (or pause) and <b>Space</b> to toggle
+    random drift.
     </p>
 
     <p>
